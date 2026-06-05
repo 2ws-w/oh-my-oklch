@@ -1,0 +1,655 @@
+/* oh-my-oklch — main application logic
+ *
+ * This file owns the OKLCH state, the three sliders, and all bridge-driven
+ * system actions. Color math stays in the browser runtime through window.OKLCH.
+ */
+
+((): void => {
+  "use strict";
+
+  const AXES: Axis[] = ["L", "C", "H"];
+  const RANGES: Record<Axis, [number, number]> = { L: [0, 1], C: [0, 0.47], H: [0, 360] };
+  const STEPS: Record<Axis, number> = { L: 0.001, C: 0.001, H: 0.01 };
+  const PRECISIONS: Record<Axis, number> = { L: 3, C: 3, H: 2 };
+  const LOCK_KEYS: Record<Axis, "lockL" | "lockC" | "lockH"> = {
+    L: "lockL",
+    C: "lockC",
+    H: "lockH",
+  };
+  const SLIDER_SAMPLES = 160;
+  const SNAP_THRESHOLD_PX = 6;
+  const PICK_STATUS = {
+    CANCELLED: "__CANCELLED__",
+    ERROR: "__ERROR__",
+  } as const;
+
+  const sliderSnapPoints: Record<Axis, SliderSnapPoint[]> = { L: [], C: [], H: [] };
+
+  const state: SliderState = {
+    L: 0.92,
+    C: 0.05,
+    H: 320,
+    hex: "#F3DCF7",
+    gamut: "srgb",
+    lockL: false,
+    lockC: false,
+    lockH: false,
+  };
+
+  function getColorMath(): OKLCHApi {
+    if (!window.OKLCH) {
+      throw new Error("OKLCH runtime is not loaded.");
+    }
+
+    return window.OKLCH;
+  }
+
+  function api<T = unknown>(method: string, ...args: unknown[]): Promise<T | null> {
+    const bridge = window.pywebview?.api;
+    const handler = bridge?.[method];
+
+    if (typeof handler === "function") {
+      return handler(...args) as Promise<T>;
+    }
+
+    return Promise.resolve(null);
+  }
+
+  function query<T extends Element>(selector: string, parent: ParentNode = document): T | null {
+    return parent.querySelector<T>(selector);
+  }
+
+  function getSliderCard(axis: Axis): HTMLElement | null {
+    return query<HTMLElement>(`.slider-${axis.toLowerCase()}`);
+  }
+
+  const currentPreview = query<HTMLElement>(".current-preview");
+  const swatchHex = query<HTMLElement>(".swatch-hex");
+  const swatchSubhex = query<HTMLElement>(".swatch-subhex");
+  const swatchMeta = query<HTMLElement>(".swatch-meta");
+  const gamutWarn = query<HTMLElement>(".gamut-warning");
+  const topmostButton = document.getElementById("btn-toggle-topmost") as HTMLButtonElement | null;
+  const copyButton = document.getElementById("btn-copy") as HTMLButtonElement | null;
+  const pickButton = document.getElementById("btn-pick") as HTMLButtonElement | null;
+  const closeButton = document.getElementById("btn-close") as HTMLButtonElement | null;
+  const minButton = document.getElementById("btn-min") as HTMLButtonElement | null;
+
+  function roundToStep(value: number, step: number): number {
+    return Math.round(value / step) * step;
+  }
+
+  function clampAxisValue(axis: Axis, value: number): number {
+    const range = RANGES[axis];
+    return Math.max(range[0], Math.min(range[1], value));
+  }
+
+  function isAxisLocked(axis: Axis): boolean {
+    return state[LOCK_KEYS[axis]];
+  }
+
+  function setAxisLocked(axis: Axis, value: boolean): void {
+    state[LOCK_KEYS[axis]] = value;
+  }
+
+  function sanitizeAxisValue(axis: Axis, value: number): number {
+    const rounded = roundToStep(clampAxisValue(axis, value), STEPS[axis]);
+    return Number(rounded.toFixed(PRECISIONS[axis]));
+  }
+
+  function formatAxisValue(axis: Axis, value: number): string {
+    const formatted = sanitizeAxisValue(axis, value).toFixed(PRECISIONS[axis]);
+
+    if (axis === "H") {
+      return formatted;
+    }
+
+    return formatted.replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1");
+  }
+
+  function formatOklch(): string {
+    return `oklch(${formatAxisValue("L", state.L)}, ${formatAxisValue("C", state.C)}, ${formatAxisValue(
+      "H",
+      state.H,
+    )})`;
+  }
+
+  function formatPercent(value: number): string {
+    return `${Math.round(value * 100)}%`;
+  }
+
+  function rgbToHsv(rgb: Vec3): { h: number; s: number; v: number } {
+    const [r, g, b] = rgb;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const delta = max - min;
+
+    let h = 0;
+    if (delta !== 0) {
+      if (max === r) {
+        h = ((g - b) / delta) % 6;
+      } else if (max === g) {
+        h = (b - r) / delta + 2;
+      } else {
+        h = (r - g) / delta + 4;
+      }
+      h *= 60;
+      if (h < 0) h += 360;
+    }
+
+    const s = max === 0 ? 0 : delta / max;
+    return { h: Math.round(h), s, v: max };
+  }
+
+  function updateSwatch(): void {
+    const colorMath = getColorMath();
+    state.hex = colorMath.oklchToHex(state.L, state.C, state.H);
+    state.gamut = colorMath.gamutCheck(state.L, state.C, state.H);
+    const rgb = colorMath.oklchToSrgb(state.L, state.C, state.H);
+    const hsv = rgbToHsv(rgb);
+
+    document.documentElement.style.setProperty("--slider-thumb-color", state.hex);
+
+    if (currentPreview) {
+      currentPreview.style.backgroundColor = state.hex;
+    }
+
+    if (swatchHex) {
+      swatchHex.textContent = formatOklch();
+    }
+
+    if (swatchSubhex) {
+      swatchSubhex.textContent = state.hex;
+    }
+
+    if (swatchMeta) {
+      swatchMeta.textContent = `HSV ${hsv.h} ${formatPercent(hsv.s)} ${formatPercent(hsv.v)}`;
+    }
+
+    if (gamutWarn) {
+      gamutWarn.classList.toggle("show", state.gamut !== "srgb");
+      gamutWarn.textContent =
+        state.gamut === "p3" ? "超出 sRGB (P3)" : state.gamut === "out" ? "超出 P3" : "";
+    }
+  }
+
+  function updateSliderUI(axis: Axis): void {
+    const row = getSliderCard(axis);
+
+    if (!row) {
+      return;
+    }
+
+    const thumb = query<HTMLElement>(".slider-thumb", row);
+    const input = query<HTMLInputElement>(".slider-input", row);
+
+    if (!thumb || !input) {
+      return;
+    }
+
+    const range = RANGES[axis];
+    thumb.style.left = `${((state[axis] - range[0]) / (range[1] - range[0])) * 100}%`;
+    input.value = formatAxisValue(axis, state[axis]);
+  }
+
+  function updateLockButtons(): void {
+    AXES.forEach((axis) => {
+      const button = document.getElementById(`btn-lock-${axis.toLowerCase()}`) as HTMLButtonElement | null;
+
+      if (!button) {
+        return;
+      }
+
+      const isLocked = isAxisLocked(axis);
+      button.textContent = isLocked ? "🔒" : "🔓";
+      button.title = `${isLocked ? "取消锁定 " : "锁定 "}${axis}`;
+      button.classList.toggle("active", isLocked);
+    });
+  }
+
+  function updateTopmostButton(isOnTop: boolean): void {
+    if (!topmostButton) {
+      return;
+    }
+
+    topmostButton.classList.toggle("active", isOnTop);
+    topmostButton.textContent = isOnTop ? "📌" : "📍";
+    topmostButton.title = isOnTop ? "当前已置顶，点击取消置顶" : "当前未置顶，点击开启置顶";
+  }
+
+  function syncTopmostState(): void {
+    void api<boolean>("get_on_top").then((isOnTop) => {
+      updateTopmostButton(Boolean(isOnTop));
+    });
+  }
+
+  function refreshUI(): void {
+    updateSwatch();
+
+    AXES.forEach((axis) => {
+      updateSliderUI(axis);
+    });
+
+    updateLockButtons();
+    renderSliderGradients();
+  }
+
+  function setOKLCH(L: number, C: number, H: number): void {
+    if (!isAxisLocked("L")) {
+      state.L = sanitizeAxisValue("L", L);
+    }
+
+    if (!isAxisLocked("C")) {
+      state.C = sanitizeAxisValue("C", C);
+    }
+
+    if (!isAxisLocked("H")) {
+      state.H = sanitizeAxisValue("H", H);
+    }
+
+    refreshUI();
+
+    if (typeof window.onColorChanged === "function") {
+      window.onColorChanged(state.L, state.C, state.H);
+    }
+  }
+
+  window.setOKLCH = setOKLCH;
+
+  window.onScreenPick = (hex: string): void => {
+    if (!hex) {
+      return;
+    }
+
+    const color = getColorMath().hexToOklch(hex);
+    setOKLCH(color.L, color.C, color.H);
+  };
+
+  function renderSliderGradients(): void {
+    AXES.forEach((axis) => {
+      renderSliderGradient(axis);
+    });
+  }
+
+  function renderSliderGradient(axis: Axis): void {
+    const row = getSliderCard(axis);
+
+    if (!row) {
+      return;
+    }
+
+    const canvas = query<HTMLCanvasElement>(".slider-track canvas", row);
+    const track = query<HTMLElement>(".slider-track", row);
+
+    if (!canvas || !track) {
+      return;
+    }
+
+    const width = track.clientWidth;
+    const height = track.clientHeight;
+
+    if (width === 0 || height === 0) {
+      return;
+    }
+
+    canvas.width = width;
+    canvas.height = height;
+
+    const range = RANGES[axis];
+    const triples: Vec3[] = [];
+    const gamutStates: GamutState[] = [];
+    const colorMath = getColorMath();
+
+    for (let i = 0; i <= SLIDER_SAMPLES; i += 1) {
+      const value = range[0] + (i / SLIDER_SAMPLES) * (range[1] - range[0]);
+      const triple: Vec3 = [
+        axis === "L" ? value : state.L,
+        axis === "C" ? value : state.C,
+        axis === "H" ? value : state.H,
+      ];
+
+      triples.push(triple);
+      gamutStates.push(colorMath.gamutCheck(triple[0], triple[1], triple[2]));
+    }
+
+    updateSliderSnapPoints(axis, gamutStates, range);
+
+    const rgbRows = colorMath.batchPanelOklchToRgb(triples);
+    const context = canvas.getContext("2d");
+
+    if (!context) {
+      return;
+    }
+
+    const imageData = context.createImageData(width, height);
+    const { data } = imageData;
+
+    for (let x = 0; x < width; x += 1) {
+      const index = Math.min(Math.round((x / width) * SLIDER_SAMPLES), rgbRows.length - 1);
+      const rgb = rgbRows[index];
+
+      for (let y = 0; y < height; y += 1) {
+        const offset = (y * width + x) * 4;
+        data[offset] = Math.round(rgb[0] * 255);
+        data[offset + 1] = Math.round(rgb[1] * 255);
+        data[offset + 2] = Math.round(rgb[2] * 255);
+        data[offset + 3] = 255;
+      }
+    }
+
+    context.putImageData(imageData, 0, 0);
+    renderGamutOverlay(context, width, height, gamutStates);
+  }
+
+  // We snap only to transitions between sRGB and non-sRGB segments so users can
+  // feel the usable boundary without getting a heavy magnetic drag everywhere.
+  function updateSliderSnapPoints(axis: Axis, gamutStates: GamutState[], range: [number, number]): void {
+    const snapPoints: SliderSnapPoint[] = [];
+    let previousIsSrgb = gamutStates[0] === "srgb";
+
+    for (let i = 1; i < gamutStates.length; i += 1) {
+      const isSrgb = gamutStates[i] === "srgb";
+
+      if (isSrgb !== previousIsSrgb) {
+        const pct = i / SLIDER_SAMPLES;
+        snapPoints.push({
+          pct,
+          value: sanitizeAxisValue(axis, range[0] + pct * (range[1] - range[0])),
+        });
+      }
+
+      previousIsSrgb = isSrgb;
+    }
+
+    sliderSnapPoints[axis] = snapPoints;
+  }
+
+  function applyAxisValue(axis: Axis, value: number): void {
+    const sanitized = sanitizeAxisValue(axis, value);
+    setOKLCH(
+      axis === "L" ? sanitized : state.L,
+      axis === "C" ? sanitized : state.C,
+      axis === "H" ? sanitized : state.H,
+    );
+  }
+
+  function getSnappedAxisValue(axis: Axis, value: number, trackWidth: number): number {
+    const snapPoints = sliderSnapPoints[axis];
+    const range = RANGES[axis];
+    const pct = (value - range[0]) / (range[1] - range[0]);
+    let best: { distance: number; value: number } | null = null;
+
+    for (const point of snapPoints) {
+      const pxDistance = Math.abs(point.pct - pct) * trackWidth;
+
+      if (pxDistance <= SNAP_THRESHOLD_PX && (!best || pxDistance < best.distance)) {
+        best = { distance: pxDistance, value: point.value };
+      }
+    }
+
+    if (best === null) {
+      return value;
+    }
+
+    return best.value;
+  }
+
+  function getAxisStepDelta(axis: Axis, direction: number, event?: KeyboardEvent | WheelEvent): number {
+    let step = STEPS[axis];
+
+    if (event?.shiftKey) {
+      step *= 0.1;
+    }
+
+    if (event?.ctrlKey || event?.metaKey) {
+      step *= 10;
+    }
+
+    return direction * step;
+  }
+
+  // Out-of-gamut pixels are cleared so the slider keeps the same "white gap"
+  // language as the reference picker instead of showing mapped colors there.
+  function renderGamutOverlay(
+    context: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    gamutStates: GamutState[],
+  ): void {
+    const boundaryXs: number[] = [];
+    let previousGamut: GamutState | null = null;
+
+    for (let x = 0; x < width; x += 1) {
+      const index = Math.min(Math.round((x / width) * SLIDER_SAMPLES), gamutStates.length - 1);
+      const gamut = gamutStates[index];
+      const isOut = gamut !== "srgb";
+      const previousIsOut = previousGamut !== null && previousGamut !== "srgb";
+
+      if (gamut !== previousGamut && previousGamut !== null && isOut !== previousIsOut) {
+        boundaryXs.push(x);
+      }
+
+      previousGamut = gamut;
+
+      if (!isOut) {
+        continue;
+      }
+
+      context.clearRect(x, 0, 1, height);
+    }
+
+    boundaryXs.forEach((x) => {
+      context.beginPath();
+      context.moveTo(x + 0.5, 1);
+      context.lineTo(x + 0.5, height - 1);
+      context.strokeStyle = "rgba(148, 115, 171, 0.72)";
+      context.lineWidth = 1;
+      context.setLineDash([3, 3]);
+      context.stroke();
+      context.setLineDash([]);
+    });
+  }
+
+  function bindSliderInteractions(): void {
+    AXES.forEach((axis) => {
+      const row = getSliderCard(axis);
+
+      if (!row) {
+        return;
+      }
+
+      const track = query<HTMLElement>(".slider-track", row);
+      const input = query<HTMLInputElement>(".slider-input", row);
+
+      if (!track || !input) {
+        return;
+      }
+
+      track.addEventListener("mousedown", (event: MouseEvent) => {
+        event.stopPropagation();
+        event.preventDefault();
+
+        const rect = track.getBoundingClientRect();
+
+        const onMove = (moveEvent: MouseEvent): void => {
+          const pct = Math.max(0, Math.min(1, (moveEvent.clientX - rect.left) / rect.width));
+          const range = RANGES[axis];
+          const rawValue = range[0] + pct * (range[1] - range[0]);
+          const snappedValue = getSnappedAxisValue(axis, rawValue, rect.width);
+          applyAxisValue(axis, snappedValue);
+        };
+
+        const onUp = (): void => {
+          document.removeEventListener("mousemove", onMove);
+          document.removeEventListener("mouseup", onUp);
+        };
+
+        onMove(event);
+        document.addEventListener("mousemove", onMove);
+        document.addEventListener("mouseup", onUp);
+      });
+
+      input.addEventListener("change", () => {
+        try {
+          const value = evaluateExpr(input.value);
+          applyAxisValue(axis, value);
+        } catch {
+          input.value = formatAxisValue(axis, state[axis]);
+        }
+      });
+
+      input.addEventListener("keydown", (event: KeyboardEvent) => {
+        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+          return;
+        }
+
+        event.preventDefault();
+        const direction = event.key === "ArrowUp" ? 1 : -1;
+        const delta = getAxisStepDelta(axis, direction, event);
+        applyAxisValue(axis, state[axis] + delta);
+      });
+
+      input.addEventListener(
+        "wheel",
+        (event: WheelEvent) => {
+          event.preventDefault();
+          event.stopPropagation();
+
+          const direction = event.deltaY < 0 ? 1 : -1;
+          const delta = getAxisStepDelta(axis, direction, event);
+          applyAxisValue(axis, state[axis] + delta);
+        },
+        { passive: false },
+      );
+    });
+  }
+
+  function evaluateExpr(expr: string): number {
+    const safe = expr.replace(/[^0-9+\-*/.() ]/g, "");
+    const evaluator = Function(`"use strict"; return (${safe})`) as () => unknown;
+    const result = evaluator();
+
+    if (typeof result !== "number" || Number.isNaN(result)) {
+      throw new Error("invalid");
+    }
+
+    return result;
+  }
+
+  let pickPollTimer: number | null = null;
+  let pickPollTimeout: number | null = null;
+
+  function stopPickPolling(): void {
+    if (pickPollTimer !== null) {
+      window.clearInterval(pickPollTimer);
+      pickPollTimer = null;
+    }
+
+    if (pickPollTimeout !== null) {
+      window.clearTimeout(pickPollTimeout);
+      pickPollTimeout = null;
+    }
+  }
+
+  function startPick(): void {
+    stopPickPolling();
+
+    void api("start_screen_pick").then(() => {
+      pickPollTimer = window.setInterval(() => {
+        void api<string>("get_pending_pick").then((result) => {
+          if (!result) {
+            return;
+          }
+
+          stopPickPolling();
+
+          if (result === PICK_STATUS.CANCELLED) {
+            return;
+          }
+
+          if (result === PICK_STATUS.ERROR) {
+            alert("屏幕取色启动失败。建议先检查 Pillow、tkinter 与多显示器取色环境。");
+            return;
+          }
+
+          window.onScreenPick?.(result);
+        });
+      }, 200);
+
+      pickPollTimeout = window.setTimeout(() => {
+        stopPickPolling();
+        alert("屏幕取色超时，已自动结束。");
+      }, 30000);
+    });
+  }
+
+  function bindToolbarButtons(): void {
+    if (copyButton) {
+      copyButton.addEventListener("click", (event: MouseEvent) => {
+        event.stopPropagation();
+
+        const text = formatOklch();
+        void api("copy_to_clipboard", text);
+        copyButton.textContent = "✅ 已复制";
+
+        window.setTimeout(() => {
+          copyButton.textContent = "📋 复制 OKLCH";
+        }, 1500);
+      });
+    }
+
+    if (pickButton) {
+      pickButton.addEventListener("click", (event: MouseEvent) => {
+        event.stopPropagation();
+        startPick();
+      });
+    }
+
+    AXES.forEach((axis) => {
+      const button = document.getElementById(`btn-lock-${axis.toLowerCase()}`) as HTMLButtonElement | null;
+
+      if (!button) {
+        return;
+      }
+
+      button.addEventListener("click", (event: MouseEvent) => {
+        event.stopPropagation();
+        setAxisLocked(axis, !isAxisLocked(axis));
+        updateLockButtons();
+      });
+    });
+  }
+
+  function bindWindowControls(): void {
+    if (closeButton) {
+      closeButton.addEventListener("click", (event: MouseEvent) => {
+        event.stopPropagation();
+        void api("close_window");
+      });
+    }
+
+    if (minButton) {
+      minButton.addEventListener("click", (event: MouseEvent) => {
+        event.stopPropagation();
+        void api("minimize_window");
+      });
+    }
+
+    if (topmostButton) {
+      topmostButton.addEventListener("click", (event: MouseEvent) => {
+        event.stopPropagation();
+
+        void api<boolean>("toggle_on_top").then((isOnTop) => {
+          updateTopmostButton(Boolean(isOnTop));
+        });
+      });
+    }
+  }
+
+  bindSliderInteractions();
+  bindToolbarButtons();
+  bindWindowControls();
+  syncTopmostState();
+  setOKLCH(state.L, state.C, state.H);
+
+  console.log("[oh-my-oklch] ready (TypeScript color runtime)");
+})();

@@ -12,7 +12,37 @@
 
   <!-- title bar (drag handle) — only this area moves the window -->
   <div class="title-bar">
-    <h1>oh-my-oklch</h1>
+    <div class="title-main">
+      <h1>oh-my-oklch</h1>
+      <div class="help-popover">
+        <button
+          type="button"
+          class="help-trigger"
+          aria-label="查看 OKLCH 帮助说明"
+          title="查看 OKLCH 帮助说明"
+        >?</button>
+        <div class="help-tooltip" role="tooltip">
+          <div class="help-section">
+            <span class="help-heading">OKLCH 含义</span>
+            <p><strong>L</strong> 是明度，越大越亮，越小越暗。</p>
+            <p><strong>C</strong> 是彩度，越大越鲜艳，越小越灰。</p>
+            <p><strong>H</strong> 是色相，表示颜色在色环上的角度。</p>
+          </div>
+          <div class="help-section">
+            <span class="help-heading">色域提示</span>
+            <p><strong>sRGB</strong>：大多数屏幕、网页和常规软件都能稳定显示。</p>
+            <p><strong>P3</strong>：比 sRGB 更宽的显示范围，部分广色域屏幕才能较准确显示。</p>
+            <p><strong>超出</strong>：连 P3 也放不下，这类颜色在普通显示设备上会被压缩或失真。</p>
+          </div>
+          <div class="help-section">
+            <span class="help-heading">和其他模式区别</span>
+            <p><strong>OKLCH</strong> 更接近人眼感受，调亮度和调彩度时更直观。</p>
+            <p><strong>RGB / HEX</strong> 更偏设备数值，适合输出，不适合直接理解颜色关系。</p>
+            <p><strong>HSV / HSL</strong> 更容易上手，但明暗和饱和变化不够均匀。</p>
+          </div>
+        </div>
+      </div>
+    </div>
     <div class="window-actions">
       <button id="btn-toggle-topmost" title="切换置顶">📌</button>
       <button id="btn-min" title="最小化">─</button>
@@ -25,7 +55,7 @@
     <div class="slider-card slider-l">
       <div class="slider-row">
         <div class="slider-meta">
-          <span class="slider-title">Lightness</span>
+          <span class="slider-title">Lightness（明度）</span>
           <button id="btn-lock-l" class="slider-lock" title="锁定 Lightness">🔓</button>
         </div>
         <input class="slider-input" type="text" value="0.5">
@@ -35,7 +65,7 @@
     <div class="slider-card slider-c">
       <div class="slider-row">
         <div class="slider-meta">
-          <span class="slider-title">Chroma</span>
+          <span class="slider-title">Chroma（彩度）</span>
           <button id="btn-lock-c" class="slider-lock" title="锁定 Chroma">🔓</button>
         </div>
         <input class="slider-input" type="text" value="0.15">
@@ -45,7 +75,7 @@
     <div class="slider-card slider-h">
       <div class="slider-row">
         <div class="slider-meta">
-          <span class="slider-title">Hue</span>
+          <span class="slider-title">Hue（色相）</span>
           <button id="btn-lock-h" class="slider-lock" title="锁定 Hue">🔓</button>
         </div>
         <input class="slider-input" type="text" value="180">
@@ -58,11 +88,11 @@
     <div class="current-preview"></div>
     <div class="current-panel-main">
       <div class="current-panel-head">
-        <span class="current-kicker">Current Color</span>
         <span class="gamut-warning">超出 sRGB</span>
       </div>
       <span class="swatch-hex">oklch(0.92 0.05 320)</span>
       <span class="swatch-subhex">#F3DCF7</span>
+      <span class="swatch-meta">HSV 290 11% 97%</span>
     </div>
   </div>
 
