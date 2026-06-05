@@ -1,9 +1,4 @@
-"""Screen colour picker.
-
-Uses a persistent tkinter + Pillow helper subprocess so the picker does not
-share pywebview's UI thread and subsequent launches are much faster than
-spawning a fresh Python process every time.
-"""
+"""Screen colour picker — pythonnet / WinForms frozen overlay + hook."""
 
 import atexit
 import subprocess
@@ -14,374 +9,512 @@ import threading
 PICK_CANCELLED = "__CANCELLED__"
 PICK_ERROR = "__ERROR__"
 
-_PICKER_SCRIPT = r"""
-import ctypes
-import math
+_PICKER_SCRIPT = r'''
+import clr
 import sys
-import tkinter as tk
+import math
+import colorsys
+import ctypes
+import time
 import pyperclip
-from PIL import Image, ImageGrab, ImageTk
 
-# ── constants ──────────────────────────────────────────────────
-CELL_SIZE = 20
-SAMPLE_RADIUS_X = 7
-SAMPLE_RADIUS_Y = 4
-LENS_WIDTH  = (SAMPLE_RADIUS_X * 2 + 1) * CELL_SIZE
-LENS_HEIGHT = (SAMPLE_RADIUS_Y * 2 + 1) * CELL_SIZE
-INFO_PANEL_HEIGHT = 80
-CURSOR_GAP = 26
-INFO_GAP = 2
+clr.AddReference("System")
+clr.AddReference("System.Windows.Forms")
+clr.AddReference("System.Drawing")
 
-# softer, modern palette
-GRID_COLOR       = "#5a6068"
-PANEL_BG         = "#1f2429"
-PANEL_BORDER     = "#4a5058"
-GUIDE_COLOR      = "#6a7078"
-TARGET_OUTLINE   = "#0f0f0f"
-TARGET_INNER     = "#f0f4f8"
-TEXT_MAIN        = "#f0efe6"
-TEXT_DIM         = "#b8bdb8"
+from System import Enum
+from System.Threading import Thread, ApartmentState
+try:    Thread.CurrentThread.SetApartmentState(ApartmentState.STA)
+except: pass
 
-MODE_HEX   = "hex"
-MODE_RGB   = "rgb"
-MODE_HSV   = "hsv"
-MODE_OKLCH = "oklch"
-DISPLAY_MODES = [MODE_HEX, MODE_RGB, MODE_HSV, MODE_OKLCH]
+try:    ctypes.windll.shcore.SetProcessDpiAwareness(2)
+except: pass
 
-SM_XVIRTUALSCREEN = 76
-SM_YVIRTUALSCREEN = 77
-SM_CXVIRTUALSCREEN = 78
-SM_CYVIRTUALSCREEN = 79
-
-PICK_CANCELLED = "__CANCELLED__"
-PICK_ERROR = "__ERROR__"
-
-# ── colour math ─────────────────────────────────────────────────
-M1 = (
-    (0.4122214708, 0.5363325363, 0.0514459929),
-    (0.2119034982, 0.6806995451, 0.1073969566),
-    (0.0883024619, 0.2817188376, 0.6299787005),
+from System.Windows.Forms import (
+    Application, Form, Timer, FormBorderStyle, FormStartPosition, Screen, Control,
+    Cursors,
+    ControlStyles, Keys, MouseButtons,
 )
-M2 = (
-    (0.2104542553,  0.793617785, -0.0040720468),
-    (1.9779984951, -2.428592205,  0.4505937099),
-    (0.0259040371,  0.7827717662, -0.808675766),
+from System.Drawing import (
+    Bitmap, Graphics, Rectangle, RectangleF, Size, Point, PointF,
+    Color, Pen, SolidBrush, Font, FontFamily, FontStyle,
+    GraphicsUnit, StringFormat, StringAlignment,
 )
+from System.Drawing.Drawing2D import InterpolationMode, PixelOffsetMode
 
-def srgb_gamma_inv(c):
+# ---------------------------------------------------------------------------
+#  constants
+# ---------------------------------------------------------------------------
+CELL_SIZE       = 20
+SAMPLE_RADIUS_X = 9
+SAMPLE_RADIUS_Y = 5
+LENS_WIDTH      = (SAMPLE_RADIUS_X * 2 + 1) * CELL_SIZE
+LENS_HEIGHT     = (SAMPLE_RADIUS_Y * 2 + 1) * CELL_SIZE
+INFO_HEIGHT     = 136
+CURSOR_GAP      = 26
+
+PICK_CANCELLED  = "__CANCELLED__"
+MODES           = ["hls", "rgb", "hsv", "oklch"]
+SAMPLE_MODES    = ["1x1", "3x3"]
+
+# ---------------------------------------------------------------------------
+#  colour math
+# ---------------------------------------------------------------------------
+M1 = ((0.4122214708, 0.5363325363, 0.0514459929),
+      (0.2119034982, 0.6806995451, 0.1073969566),
+      (0.0883024619, 0.2817188376, 0.6299787005))
+M2 = ((0.2104542553,  0.793617785, -0.0040720468),
+      (1.9779984951, -2.428592205,  0.4505937099),
+      (0.0259040371,  0.7827717662, -0.808675766))
+
+def _gamma_inv(c):
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
-def mat_mul3(matrix, vector):
-    return (
-        matrix[0][0] * vector[0] + matrix[0][1] * vector[1] + matrix[0][2] * vector[2],
-        matrix[1][0] * vector[0] + matrix[1][1] * vector[1] + matrix[1][2] * vector[2],
-        matrix[2][0] * vector[0] + matrix[2][1] * vector[1] + matrix[2][2] * vector[2],
-    )
+def _mat_mul(m, v):
+    return (m[0][0]*v[0]+m[0][1]*v[1]+m[0][2]*v[2],
+            m[1][0]*v[0]+m[1][1]*v[1]+m[1][2]*v[2],
+            m[2][0]*v[0]+m[2][1]*v[1]+m[2][2]*v[2])
 
-def srgb_to_oklch(r8, g8, b8):
-    rgb = (r8 / 255.0, g8 / 255.0, b8 / 255.0)
-    linear = tuple(srgb_gamma_inv(c) for c in rgb)
-    lms = mat_mul3(M1, linear)
-    lms_root = tuple(math.pow(max(v, 0.0), 1.0 / 3.0) for v in lms)
-    lab = mat_mul3(M2, lms_root)
-    L, a, b = lab
-    C = math.sqrt(a * a + b * b)
-    H = (math.degrees(math.atan2(b, a)) + 360.0) % 360.0
+def _srgb_to_oklch(r8, g8, b8):
+    lin = tuple(_gamma_inv(c) for c in (r8/255.0, g8/255.0, b8/255.0))
+    lms = _mat_mul(M1, lin)
+    rt  = tuple(math.pow(max(v,0), 1/3) for v in lms)
+    L,a,b = _mat_mul(M2, rt)
+    C = math.sqrt(a*a + b*b)
+    H = (math.degrees(math.atan2(b, a)) + 360) % 360
     return L, C, H
 
-def rgb_to_hsv(r8, g8, b8):
-    rf, gf, bf = r8 / 255.0, g8 / 255.0, b8 / 255.0
-    mx = max(rf, gf, bf);  mn = min(rf, gf, bf);  df = mx - mn
-    v = mx
-    s = 0.0 if mx == 0 else df / mx
-    if df == 0:
-        h = 0.0
-    elif mx == rf:
-        h = (60.0 * ((gf - bf) / df)) % 360.0
-    elif mx == gf:
-        h = 60.0 * (((bf - rf) / df) + 2.0)
-    else:
-        h = 60.0 * (((rf - gf) / df) + 4.0)
+def _rgb_to_hsv(r8, g8, b8):
+    rf,gf,bf = r8/255.0, g8/255.0, b8/255.0
+    mx = max(rf,gf,bf); mn = min(rf,gf,bf); df = mx-mn
+    v = mx; s = 0.0 if mx==0 else df/mx
+    if df==0:     h=0.0
+    elif mx==rf:  h=(60*((gf-bf)/df))%360
+    elif mx==gf:  h=60*((bf-rf)/df+2)
+    else:         h=60*((rf-gf)/df+4)
     return h, s, v
 
-user32 = ctypes.windll.user32
+def _rgb_to_hls(r8, g8, b8):
+    h, l, s = colorsys.rgb_to_hls(r8/255.0, g8/255.0, b8/255.0)
+    return h * 360.0, l, s
 
-def get_cursor_pos():
+def _display(mode, r, g, b):
+    if   mode=="hls":
+        h,l,s = _rgb_to_hls(r,g,b)
+        return "HLS",   f"{round(h):>3}\u00b0, {round(l*100):>3}%, {round(s*100):>3}%"
+    elif mode=="rgb":   return "RGB",   f"{r:>3}, {g:>3}, {b:>3}"
+    elif mode=="hsv":
+        h,s,v = _rgb_to_hsv(r,g,b)
+        return "HSV",   f"{round(h):>3}\u00b0, {round(s*100):>3}%, {round(v*100):>3}%"
+    elif mode=="oklch":
+        L,C,H = _srgb_to_oklch(r,g,b)
+        return "OKLCH", f"{L:>4.2f}, {C:>4.2f}, {round(H):>3}\u00b0"
+    return "RGB", f"{r}, {g}, {b}"
+
+def _virtual_bounds():
+    sc = list(Screen.AllScreens)
+    l = min(s.Bounds.X for s in sc)
+    t = min(s.Bounds.Y for s in sc)
+    r = max(s.Bounds.X + s.Bounds.Width  for s in sc)
+    b = max(s.Bounds.Y + s.Bounds.Height for s in sc)
+    return Rectangle(l, t, r-l, b-t)
+
+# ---------------------------------------------------------------------------
+#  picker entry point
+# ---------------------------------------------------------------------------
+def run():
+    result   = [PICK_CANCELLED]
+    mode     = [0]
+    sample_mode = [0]
+    pos = Control.MousePosition
+    last_pos = [(pos.X, pos.Y)]
+    overlay_forms = []
+    snapshot = None
+    bounds = _virtual_bounds()
+
+    snapshot = Bitmap(bounds.Width, bounds.Height)
+    sg = Graphics.FromImage(snapshot)
+    sg.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, Size(bounds.Width, bounds.Height))
+    sg.Dispose()
+
+    def snapshot_point(sx, sy):
+        px = min(max(int(sx - bounds.Left), 0), snapshot.Width  - 1)
+        py = min(max(int(sy - bounds.Top),  0), snapshot.Height - 1)
+        return px, py
+
+    def get_rgb_at(sx, sy):
+        px, py = snapshot_point(sx, sy)
+        p = snapshot.GetPixel(px, py)
+        return int(p.R), int(p.G), int(p.B)
+
+    def get_sample_rgb(sx, sy):
+        if sample_mode[0] == 0:
+            return get_rgb_at(sx, sy)
+
+        total_r = total_g = total_b = 0
+        count = 0
+        for oy in (-1, 0, 1):
+            for ox in (-1, 0, 1):
+                r, g, b = get_rgb_at(sx + ox, sy + oy)
+                total_r += r
+                total_g += g
+                total_b += b
+                count += 1
+        return (
+            int(round(total_r / count)),
+            int(round(total_g / count)),
+            int(round(total_b / count)),
+        )
+
+    last_rgb = [get_sample_rgb(*last_pos[0])]
+
+    def crop_snapshot(sx, sy):
+        sw = SAMPLE_RADIUS_X * 2 + 1
+        sh = SAMPLE_RADIUS_Y * 2 + 1
+        left = sx - SAMPLE_RADIUS_X
+        top  = sy - SAMPLE_RADIUS_Y
+        src_left   = max(left, bounds.Left)
+        src_top    = max(top, bounds.Top)
+        src_right  = min(left + sw, bounds.Right)
+        src_bottom = min(top  + sh, bounds.Bottom)
+
+        cap = Bitmap(sw, sh)
+        cg = Graphics.FromImage(cap)
+        cg.Clear(Color.Black)
+
+        width  = max(0, src_right  - src_left)
+        height = max(0, src_bottom - src_top)
+        if width and height:
+            dst_x = src_left - left
+            dst_y = src_top  - top
+            src_x = src_left - bounds.Left
+            src_y = src_top  - bounds.Top
+            cg.DrawImage(
+                snapshot,
+                Rectangle(dst_x, dst_y, width, height),
+                Rectangle(src_x, src_y, width, height),
+                GraphicsUnit.Pixel,
+            )
+        cg.Dispose()
+        return cap
+
+    # ---- magnifier form -----------------------------------------------
+    mag = Form()
+    mag.FormBorderStyle = Enum.ToObject(FormBorderStyle, 0)
+    mag.StartPosition   = Enum.ToObject(FormStartPosition, 0)
+    mag.TopMost         = True
+    mag.ShowInTaskbar   = False
+    mag.BackColor       = Color.FromArgb(31, 36, 41)
+    mag.Cursor          = Cursors.Cross
+    mag.ClientSize      = Size(LENS_WIDTH, LENS_HEIGHT + INFO_HEIGHT)
+    mag.SetStyle(ControlStyles.OptimizedDoubleBuffer |
+                  ControlStyles.AllPaintingInWmPaint |
+                  ControlStyles.UserPaint |
+                  ControlStyles.ResizeRedraw, True)
+
+    def create_overlay(screen):
+        ov = Form()
+        ov.FormBorderStyle = Enum.ToObject(FormBorderStyle, 0)
+        ov.TopMost         = True
+        ov.ShowInTaskbar   = False
+        ov.BackColor       = Color.Black
+        ov.Cursor          = Cursors.Cross
+        ov.StartPosition   = Enum.ToObject(FormStartPosition, 0)
+        ov.Location        = Point(screen.Bounds.X, screen.Bounds.Y)
+        ov.ClientSize      = Size(screen.Bounds.Width, screen.Bounds.Height)
+        ov.SetStyle(ControlStyles.OptimizedDoubleBuffer |
+                    ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.UserPaint, True)
+
+        src_x = screen.Bounds.X - bounds.Left
+        src_y = screen.Bounds.Y - bounds.Top
+        src_w = screen.Bounds.Width
+        src_h = screen.Bounds.Height
+
+        def on_overlay_paint(sender, e):
+            e.Graphics.DrawImage(
+                snapshot,
+                Rectangle(0, 0, src_w, src_h),
+                Rectangle(src_x, src_y, src_w, src_h),
+                GraphicsUnit.Pixel,
+            )
+
+        ov.Paint += on_overlay_paint
+        return ov
+
+    def place_mag(cx, cy):
+        lx = cx + CURSOR_GAP;  ly = cy + CURSOR_GAP
+        th = LENS_HEIGHT + INFO_HEIGHT
+        if lx + LENS_WIDTH > bounds.Right:   lx = cx - LENS_WIDTH - CURSOR_GAP
+        if ly + th         > bounds.Bottom:  ly = cy - th         - CURSOR_GAP
+        if lx < bounds.Left:  lx = bounds.Left
+        if ly < bounds.Top:   ly = bounds.Top
+        mag.Location = Point(lx, ly)
+
+    def move_pick(dx, dy):
+        pos = Control.MousePosition
+        nx = min(max(pos.X + dx, bounds.Left), bounds.Right - 1)
+        ny = min(max(pos.Y + dy, bounds.Top),  bounds.Bottom - 1)
+        if nx == pos.X and ny == pos.Y:
+            return
+        ctypes.windll.user32.SetCursorPos(nx, ny)
+        last_pos[0] = (nx, ny)
+        place_mag(nx, ny)
+        mag.Invalidate()
+
+    # ---- magnifier paint handler -------------------------------------
+    def on_mag_paint(sender, e):
+        g  = e.Graphics
+        cx, cy = last_pos[0]
+        sw = SAMPLE_RADIUS_X * 2 + 1
+        sh = SAMPLE_RADIUS_Y * 2 + 1
+
+        cap = crop_snapshot(cx, cy)
+
+        g.InterpolationMode = InterpolationMode.NearestNeighbor
+        g.PixelOffsetMode   = PixelOffsetMode.HighQuality
+        g.DrawImage(cap, Rectangle(0,0,LENS_WIDTH,LENS_HEIGHT),
+                    Rectangle(0,0,sw,sh), GraphicsUnit.Pixel)
+
+        cx0, cy0 = LENS_WIDTH//2, LENS_HEIGHT//2
+        half = CELL_SIZE//2
+
+        grid = Pen(Color.FromArgb(90, 96, 104))
+        for p in range(0, LENS_WIDTH +1, CELL_SIZE): g.DrawLine(grid,p,0,p,LENS_HEIGHT)
+        for p in range(0, LENS_HEIGHT+1, CELL_SIZE): g.DrawLine(grid,0,p,LENS_WIDTH,p)
+        grid.Dispose()
+
+        dim = Pen(Color.FromArgb(106, 112, 120))
+        for col in range(sw):
+            if col==SAMPLE_RADIUS_X: continue
+            g.DrawRectangle(dim, col*CELL_SIZE+1, cy0-half+1, CELL_SIZE-2, CELL_SIZE-2)
+        for row in range(sh):
+            if row==SAMPLE_RADIUS_Y: continue
+            g.DrawRectangle(dim, cx0-half+1, row*CELL_SIZE+1, CELL_SIZE-2, CELL_SIZE-2)
+        dim.Dispose()
+
+        out = Pen(Color.FromArgb(15,15,15), 3)
+        g.DrawRectangle(out, cx0-half, cy0-half, CELL_SIZE, CELL_SIZE); out.Dispose()
+        inn = Pen(Color.FromArgb(240,244,248))
+        g.DrawRectangle(inn, cx0-half+2, cy0-half+2, CELL_SIZE-4, CELL_SIZE-4); inn.Dispose()
+
+        r, gv, b = get_sample_rgb(cx, cy)
+        cap.Dispose()
+        last_rgb[0] = (r, gv, b)
+
+        iy = LENS_HEIGHT
+        bg = SolidBrush(Color.FromArgb(31,36,41))
+        g.FillRectangle(bg,0,iy,LENS_WIDTH,INFO_HEIGHT); bg.Dispose()
+        bp = Pen(Color.FromArgb(74,80,88),2)
+        g.DrawLine(bp,0,iy,LENS_WIDTH,iy); bp.Dispose()
+
+        sf = StringFormat(); sf.Alignment = StringAlignment.Center
+        cf = Font(FontFamily.GenericMonospace, 9, FontStyle.Bold)
+        cb = SolidBrush(Color.FromArgb(240,239,230))
+        g.DrawString(f"({cx}, {cy})", cf, cb, RectangleF(0,iy+8,LENS_WIDTH,18), sf)
+        cf.Dispose(); cb.Dispose()
+
+        sp = Pen(Color.FromArgb(74,80,88))
+        g.DrawLine(sp,16,iy+34,LENS_WIDTH-16,iy+34); sp.Dispose()
+
+        label, value = _display(MODES[mode[0]], r, gv, b)
+        lf = Font(FontFamily.GenericMonospace, 9, FontStyle.Bold)
+        vf = Font(FontFamily.GenericMonospace, 10, FontStyle.Bold)
+        lb = SolidBrush(Color.FromArgb(184,189,184))
+        vb = SolidBrush(Color.FromArgb(240,239,230))
+        swatch_size = 32
+        swatch_gap = 14
+        text_gap = 12
+        group_y = iy + 49
+        group_h = 32
+        label_size = g.MeasureString(label, lf)
+        value_size = g.MeasureString(value, vf)
+        total_w = (
+            swatch_size + swatch_gap +
+            int(math.ceil(label_size.Width)) + text_gap +
+            int(math.ceil(value_size.Width))
+        )
+        group_x = max(16, (LENS_WIDTH - total_w) // 2)
+
+        sr = Rectangle(group_x, group_y, swatch_size, swatch_size)
+        sb = SolidBrush(Color.FromArgb(r,gv,b)); g.FillRectangle(sb,sr); sb.Dispose()
+        sp2 = Pen(Color.FromArgb(74,80,88))
+        g.DrawRectangle(sp2, sr)
+        sp2.Dispose()
+
+        sfl = StringFormat(); sfl.Alignment = StringAlignment.Near; sfl.LineAlignment = StringAlignment.Center
+        text_x = group_x + swatch_size + swatch_gap
+        g.DrawString(label, lf, lb,
+                     RectangleF(text_x, group_y, int(math.ceil(label_size.Width)) + 2, group_h), sfl)
+        g.DrawString(value, vf, vb,
+                     RectangleF(text_x + int(math.ceil(label_size.Width)) + text_gap, group_y,
+                                int(math.ceil(value_size.Width)) + 2, group_h), sfl)
+        lf.Dispose(); vf.Dispose(); lb.Dispose(); vb.Dispose(); sfl.Dispose()
+
+        hf = Font("Segoe UI",8)
+        hb = SolidBrush(Color.FromArgb(184,189,184))
+        hint_sf = StringFormat(); hint_sf.Alignment = StringAlignment.Center; hint_sf.LineAlignment = StringAlignment.Center
+        g.DrawString(f"Shift 切格式  |  C 复制  |  A 切采样区域 {SAMPLE_MODES[sample_mode[0]]}", hf, hb,
+                     RectangleF(10,iy+92,LENS_WIDTH-20,24), hint_sf)
+        hint_sf.Dispose()
+        hf.Dispose(); hb.Dispose(); sf.Dispose()
+
+    mag.Paint += on_mag_paint
+
+    # ---- low-level mouse hook (blocks clicks from reaching apps) -----
+    WH_MOUSE_LL    = 14
+    WM_LBUTTONDOWN = 0x0201
+    WM_RBUTTONDOWN = 0x0204
+
     class POINT(ctypes.Structure):
-        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
-    pt = POINT()
-    user32.GetCursorPos(ctypes.byref(pt))
-    return int(pt.x), int(pt.y)
+        _fields_ = [
+            ("x", ctypes.c_long),
+            ("y", ctypes.c_long),
+        ]
 
-def get_mode_display(r, g, b, mode_idx):
-    mode = DISPLAY_MODES[mode_idx]
-    if mode == MODE_RGB:
-        return "RGB", f"{r}, {g}, {b}"
-    if mode == MODE_HSV:
-        h, s, v = rgb_to_hsv(r, g, b)
-        return "HSV", f"{round(h)}\u00b0  {round(s * 100)}%  {round(v * 100)}%"
-    if mode == MODE_OKLCH:
-        L, C, H = srgb_to_oklch(r, g, b)
-        return "OKLCH", f"{L:.2f}  {C:.2f}  {round(H)}\u00b0"
-    return "HEX", f"#{r:02X}{g:02X}{b:02X}"
+    class MSLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [
+            ("pt", POINT),
+            ("mouseData", ctypes.c_uint32),
+            ("flags", ctypes.c_uint32),
+            ("time", ctypes.c_uint32),
+            ("dwExtraInfo", ctypes.c_size_t),
+        ]
 
-# ── main picker ─────────────────────────────────────────────────
-def run_pick():
-    # DPI
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
-    except Exception:
-        try:
-            user32.SetProcessDPIAware()
-        except Exception:
-            pass
+    HookProc = ctypes.WINFUNCTYPE(ctypes.c_void_p, ctypes.c_int,
+                                   ctypes.c_void_p, ctypes.c_void_p)
 
-    vx = user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
-    vy = user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
-    vw = user32.GetSystemMetrics(SM_CXVIRTUALSCREEN)
-    vh = user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)
-    vright  = vx + vw
-    vbottom = vy + vh
+    def mouse_hook(nCode, wParam, lParam):
+        if nCode < 0:
+            return ctypes.windll.user32.CallNextHookEx(0, nCode, wParam, lParam)
 
-    # ── overlay (fullscreen, near-invisible) ────────────────────
-    root = tk.Tk()
-    root.overrideredirect(True)
-    root.attributes("-topmost", True)
-    root.attributes("-alpha", 0.01)
-    root.configure(bg="black")
-    root.config(cursor="cross")
-    root.geometry(f"{vw}x{vh}{vx:+d}{vy:+d}")
+        msg = int(wParam)
+        info = ctypes.cast(lParam, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
 
-    # ── magnifier ───────────────────────────────────────────────
-    mag = tk.Toplevel(root)
-    mag.overrideredirect(True)
-    mag.attributes("-topmost", True)
-    mag.configure(bg="#111")
-    mag_canvas = tk.Canvas(
-        mag, width=LENS_WIDTH, height=LENS_HEIGHT,
-        highlightthickness=2, highlightbackground=PANEL_BORDER, bg="#000",
-    )
-    mag_canvas.pack()
+        if msg == WM_LBUTTONDOWN:
+            r, g, b = get_sample_rgb(info.pt.x, info.pt.y)
+            result[0] = f"#{r:02X}{g:02X}{b:02X}"
+            cleanup()
+            return 1
+        elif msg == WM_RBUTTONDOWN:
+            cleanup()
+            return 1
+        return ctypes.windll.user32.CallNextHookEx(0, nCode, wParam, lParam)
 
-    # ── info panel ──────────────────────────────────────────────
-    info = tk.Toplevel(root)
-    info.overrideredirect(True)
-    info.attributes("-topmost", True)
-    info.configure(bg=PANEL_BG)
-    info_canvas = tk.Canvas(
-        info, width=LENS_WIDTH, height=INFO_PANEL_HEIGHT,
-        highlightthickness=2, highlightbackground=PANEL_BORDER, bg=PANEL_BG,
-    )
-    info_canvas.pack()
+    hook_cb   = HookProc(mouse_hook)
+    hook_handle = ctypes.windll.user32.SetWindowsHookExW(
+        WH_MOUSE_LL, hook_cb, 0, 0)
 
-    screenshot = ImageGrab.grab(all_screens=True)
-    shot_w, shot_h = screenshot.size
-    scale_x = (shot_w / vw) if vw else 1.0
-    scale_y = (shot_h / vh) if vh else 1.0
-    img_ref = [None]
-    result = [PICK_CANCELLED]
-    active_mode = [0]
+    # ---- timer: cursor tracking + keyboard polling -------------------
+    timer = Timer()
+    timer.Interval = 16
+    key_repeat = {}
+    KEY_REPEAT_DELAY = 0.22
+    KEY_REPEAT_INTERVAL = 0.035
 
-    def map_screen_to_shot(sx, sy):
-        rx = min(max(int(round((sx - vx) * scale_x)), 0), shot_w - 1)
-        ry = min(max(int(round((sy - vy) * scale_y)), 0), shot_h - 1)
-        return rx, ry
+    def on_tick(sender, args):
+        ESC = 0x1B; SHIFT = 0x10; CKEY = 0x43; AKEY = 0x41
+        LEFT = 0x25; UP = 0x26; RIGHT = 0x27; DOWN = 0x28
 
-    def get_rgb(sx, sy):
-        rx, ry = map_screen_to_shot(sx, sy)
-        pixel = screenshot.getpixel((rx, ry))
-        return pixel[:3] if isinstance(pixel, tuple) else (pixel, pixel, pixel)
+        if ctypes.windll.user32.GetAsyncKeyState(ESC) & 0x8000:
+            cleanup(); return
+        if ctypes.windll.user32.GetAsyncKeyState(SHIFT) & 0x8000:
+            if not getattr(on_tick, "_shift_dn", False):
+                mode[0] = (mode[0] + 1) % len(MODES)
+                mag.Invalidate()
+            on_tick._shift_dn = True
+        else:
+            on_tick._shift_dn = False
+        if ctypes.windll.user32.GetAsyncKeyState(CKEY) & 0x8000:
+            if not getattr(on_tick, "_c_dn", False):
+                r, g, b = last_rgb[0]
+                pyperclip.copy(_display(MODES[mode[0]], r, g, b)[1])
+            on_tick._c_dn = True
+        else:
+            on_tick._c_dn = False
+        if ctypes.windll.user32.GetAsyncKeyState(AKEY) & 0x8000:
+            if not getattr(on_tick, "_a_dn", False):
+                sample_mode[0] = (sample_mode[0] + 1) % len(SAMPLE_MODES)
+                mag.Invalidate()
+            on_tick._a_dn = True
+        else:
+            on_tick._a_dn = False
 
-    # ── drawing ─────────────────────────────────────────────────
-    def draw_info_panel(sx, sy, r, g, b):
-        cx = LENS_WIDTH // 2
-        label_text, value_text = get_mode_display(r, g, b, active_mode[0])
+        now = time.monotonic()
+        for key, attr, dx, dy in (
+            (LEFT, "_left_dn", -1, 0),
+            (RIGHT, "_right_dn", 1, 0),
+            (UP, "_up_dn", 0, -1),
+            (DOWN, "_down_dn", 0, 1),
+        ):
+            if ctypes.windll.user32.GetAsyncKeyState(key) & 0x8000:
+                if not getattr(on_tick, attr, False):
+                    move_pick(dx, dy)
+                    key_repeat[attr] = now + KEY_REPEAT_DELAY
+                elif now >= key_repeat.get(attr, now + KEY_REPEAT_DELAY):
+                    move_pick(dx, dy)
+                    key_repeat[attr] = now + KEY_REPEAT_INTERVAL
+                setattr(on_tick, attr, True)
+            else:
+                setattr(on_tick, attr, False)
+                key_repeat.pop(attr, None)
 
-        swatch_sz = 18
-        swatch_x = 18
-        row_y = 44
-        label_x = 90
-        value_x = 100
-
-        info_canvas.delete("all")
-
-        # coord
-        info_canvas.create_text(cx, 14, text=f"({sx}, {sy})",
-                                fill=TEXT_MAIN, font=("Consolas", 9, "bold"))
-
-        # separator
-        info_canvas.create_line(14, 28, LENS_WIDTH - 14, 28, fill=PANEL_BORDER)
-
-        # swatch
-        info_canvas.create_rectangle(
-            swatch_x, row_y - swatch_sz // 2,
-            swatch_x + swatch_sz, row_y + swatch_sz // 2,
-            fill=f"#{r:02x}{g:02x}{b:02x}", outline=PANEL_BORDER, width=1,
-        )
-
-        # label
-        info_canvas.create_text(label_x, row_y, text=label_text,
-                                fill=TEXT_DIM, font=("Segoe UI", 8, "bold"),
-                                anchor="e")
-
-        # value
-        info_canvas.create_text(value_x, row_y, text=value_text,
-                                fill=TEXT_MAIN, font=("Consolas", 10, "bold"),
-                                anchor="w")
-
-        # hint
-        info_canvas.create_text(cx, 65, text="Shift format | C copy",
-                                fill=TEXT_DIM, font=("Segoe UI", 7))
-
-    def draw_magnifier(sx, sy):
-        half_cell = CELL_SIZE // 2
-        center_col = SAMPLE_RADIUS_X
-        center_row = SAMPLE_RADIUS_Y
-        half_w = SAMPLE_RADIUS_X
-        half_h = SAMPLE_RADIUS_Y
-
-        # capture & zoom
-        rx, ry = map_screen_to_shot(sx, sy)
-        left = max(0, rx - half_w)
-        top  = max(0, ry - half_h)
-        right  = min(shot_w, rx + half_w + 1)
-        bottom = min(shot_h, ry + half_h + 1)
-        sample_w = half_w * 2 + 1
-        sample_h = half_h * 2 + 1
-
-        crop = screenshot.crop((left, top, right, bottom))
-        if crop.size != (sample_w, sample_h):
-            padded = Image.new("RGB", (sample_w, sample_h), "black")
-            padded.paste(crop, (max(0, half_w - rx), max(0, half_h - ry)))
-            crop = padded
-
-        zoomed = crop.resize((LENS_WIDTH, LENS_HEIGHT), Image.NEAREST)
-        img_ref[0] = ImageTk.PhotoImage(zoomed)
-        mag_canvas.delete("all")
-        mag_canvas.create_image(0, 0, anchor="nw", image=img_ref[0])
-
-        center_x = LENS_WIDTH // 2
-        center_y = LENS_HEIGHT // 2
-
-        # grid
-        for pos in range(0, LENS_WIDTH + 1, CELL_SIZE):
-            mag_canvas.create_line(pos, 0, pos, LENS_HEIGHT, fill=GRID_COLOR, width=1)
-        for pos in range(0, LENS_HEIGHT + 1, CELL_SIZE):
-            mag_canvas.create_line(0, pos, LENS_WIDTH, pos, fill=GRID_COLOR, width=1)
-
-        # cross-hair guides (dim non-centre cells)
-        for col in range(sample_w):
-            if col == center_col:
-                continue
-            x0 = col * CELL_SIZE
-            mag_canvas.create_rectangle(
-                x0 + 1, center_y - half_cell + 1,
-                x0 + CELL_SIZE - 1, center_y + half_cell - 1,
-                outline=GUIDE_COLOR, width=1,
-            )
-        for row in range(sample_h):
-            if row == center_row:
-                continue
-            y0 = row * CELL_SIZE
-            mag_canvas.create_rectangle(
-                center_x - half_cell + 1, y0 + 1,
-                center_x + half_cell - 1, y0 + CELL_SIZE - 1,
-                outline=GUIDE_COLOR, width=1,
-            )
-
-        # centre target
-        mag_canvas.create_rectangle(
-            center_x - half_cell, center_y - half_cell,
-            center_x + half_cell, center_y + half_cell,
-            outline=TARGET_OUTLINE, width=3,
-        )
-        mag_canvas.create_rectangle(
-            center_x - half_cell + 2, center_y - half_cell + 2,
-            center_x + half_cell - 2, center_y + half_cell - 2,
-            outline=TARGET_INNER, width=1,
-        )
-
-    def update_overlay(sx, sy):
-        draw_magnifier(sx, sy)
-        r, g, b = get_rgb(sx, sy)
-
-        # position windows
-        lx = sx + CURSOR_GAP
-        ly = sy + CURSOR_GAP
-        if lx + LENS_WIDTH > vright:
-            lx = sx - LENS_WIDTH - CURSOR_GAP
-        if ly + LENS_HEIGHT + INFO_PANEL_HEIGHT + INFO_GAP > vbottom:
-            ly = sy - LENS_HEIGHT - INFO_PANEL_HEIGHT - CURSOR_GAP
-
-        mag.geometry(f"+{lx}+{ly}")
-        info.geometry(f"+{lx}+{ly + LENS_HEIGHT + INFO_GAP}")
-
-        draw_info_panel(sx, sy, r, g, b)
-
-    # ── events ──────────────────────────────────────────────────
-    last_cursor = [0, 0]  # cached to avoid drift between magnifier & pick
-
-    def on_move(event):
-        cx, cy = get_cursor_pos()
-        last_cursor[0] = cx
-        last_cursor[1] = cy
-        update_overlay(cx, cy)
-
-    def on_click(event):
-        cx, cy = last_cursor[0], last_cursor[1]
-        r, g, b = get_rgb(cx, cy)
-        result[0] = f"#{r:02X}{g:02X}{b:02X}"
-        root.destroy()
-
-    def on_cancel(event=None):
-        result[0] = PICK_CANCELLED
-        root.destroy()
-
-    def on_key(event):
-        key = event.keysym
-        if key in ("Shift_L", "Shift_R"):
-            active_mode[0] = (active_mode[0] + 1) % len(DISPLAY_MODES)
-            cx, cy = get_cursor_pos()
-            update_overlay(cx, cy)
+        pos = Control.MousePosition
+        cx, cy = pos.X, pos.Y
+        if (cx, cy) == last_pos[0]:
             return
-        if key.lower() == "c":
-            cx, cy = get_cursor_pos()
-            r, g, b = get_rgb(cx, cy)
-            pyperclip.copy(get_mode_display(r, g, b, active_mode[0])[1])
-            return
-        if key == "Escape":
-            on_cancel()
+        last_pos[0] = (cx, cy)
+        place_mag(cx, cy)
+        mag.Invalidate()
 
-    root.bind("<Motion>", on_move)
-    root.bind("<Button-1>", on_click)
-    root.bind("<Button-3>", on_cancel)
-    root.bind("<Key>", on_key)
-    root.protocol("WM_DELETE_WINDOW", on_cancel)
+    timer.Tick += on_tick
 
-    def seed_preview():
-        cx, cy = get_cursor_pos()
-        update_overlay(cx, cy)
-        root.focus_force()
+    # ---- cleanup ------------------------------------------------------
+    def cleanup():
+        try: ctypes.windll.user32.UnhookWindowsHookEx(hook_handle)
+        except: pass
+        try: timer.Stop(); timer.Dispose()
+        except: pass
+        for ov in overlay_forms:
+            try: ov.Close()
+            except: pass
+        overlay_forms[:] = []
+        try: snapshot.Dispose()
+        except: pass
+        try: mag.Close()
+        except: pass
 
-    root.after(1, seed_preview)
-    root.mainloop()
+    # ---- go -----------------------------------------------------------
+    for screen in Screen.AllScreens:
+        ov = create_overlay(screen)
+        overlay_forms.append(ov)
+        ov.Show()
+    place_mag(*last_pos[0])
+    mag.Invalidate()
+    mag.Show()
+    timer.Start()
+    Application.Run(mag)
     return result[0]
 
 
+# ---------------------------------------------------------------------------
+#  subprocess entry point
+# ---------------------------------------------------------------------------
 def main():
     for line in sys.stdin:
-        command = line.strip().upper()
-        if command == "PICK":
+        cmd = line.strip().upper()
+        if cmd == "PICK":
             try:
-                print(run_pick(), flush=True)
+                Application.EnableVisualStyles()
+                print(run(), flush=True)
             except Exception:
-                print(PICK_ERROR, flush=True)
-        elif command == "EXIT":
+                print(PICK_CANCELLED, flush=True)
+        elif cmd == "EXIT":
             break
 
-
 main()
-"""
+'''
+
 
 _HELPER_LOCK = threading.Lock()
 _HELPER_PROCESS = None
@@ -411,26 +544,36 @@ def _ensure_picker_process():
 def _stop_picker_process():
     global _HELPER_PROCESS
     with _HELPER_LOCK:
-        if _HELPER_PROCESS is None:
-            return
-        try:
-            if _HELPER_PROCESS.stdin:
-                _HELPER_PROCESS.stdin.write("EXIT\n")
-                _HELPER_PROCESS.stdin.flush()
-        except Exception:
-            pass
-        try:
-            _HELPER_PROCESS.terminate()
-        except Exception:
-            pass
+        process = _HELPER_PROCESS
         _HELPER_PROCESS = None
+        if process is None:
+            return
+        stdin = getattr(process, "stdin", None)
+        try:
+            if stdin and not stdin.closed:
+                stdin.write("EXIT\n")
+                stdin.flush()
+        except Exception:
+            pass
+        try:
+            process.wait(timeout=0.2)
+        except Exception:
+            try:
+                process.terminate()
+            except Exception:
+                pass
+        for stream in (stdin, getattr(process, "stdout", None), getattr(process, "stderr", None)):
+            try:
+                if stream and not stream.closed:
+                    stream.close()
+            except Exception:
+                pass
 
 
 atexit.register(_stop_picker_process)
 
 
 def prewarm_picker_process():
-    """Start the helper process in advance to reduce first-open latency."""
     _ensure_picker_process()
 
 
@@ -438,7 +581,6 @@ def _request_pick() -> str:
     process = _ensure_picker_process()
     if not process.stdin or not process.stdout:
         return PICK_ERROR
-
     try:
         process.stdin.write("PICK\n")
         process.stdin.flush()
@@ -449,10 +591,6 @@ def _request_pick() -> str:
 
 
 def pick_screen_color() -> str:
-    """Run the picker via the persistent helper process.
-
-    Returns '#RRGGBB', '__CANCELLED__', or '__ERROR__'.
-    """
     result = _request_pick()
     if result.startswith("#"):
         return result
