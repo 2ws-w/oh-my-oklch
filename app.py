@@ -34,7 +34,7 @@ def main():
         min_size=(320, 520),
         frameless=True,
         on_top=True,
-        easy_drag=True,
+        easy_drag=False,
         background_color="#f5f5f7",
         js_api=bridge,
     )

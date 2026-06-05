@@ -70,6 +70,7 @@
   const gamutWarn = query<HTMLElement>(".gamut-warning");
   const topmostButton = document.getElementById("btn-toggle-topmost") as HTMLButtonElement | null;
   const copyButton = document.getElementById("btn-copy") as HTMLButtonElement | null;
+  const copyLabel = copyButton?.querySelector<HTMLElement>(".btn-label") ?? null;
   const pickButton = document.getElementById("btn-pick") as HTMLButtonElement | null;
   const closeButton = document.getElementById("btn-close") as HTMLButtonElement | null;
   const minButton = document.getElementById("btn-min") as HTMLButtonElement | null;
@@ -200,7 +201,11 @@
       }
 
       const isLocked = isAxisLocked(axis);
-      button.textContent = isLocked ? "🔒" : "🔓";
+      const iconEl = button.querySelector<HTMLImageElement>(".icon");
+      if (iconEl) {
+        iconEl.src = isLocked ? "icons/lock.svg" : "icons/unlock.svg";
+        iconEl.alt = isLocked ? "已锁定" : "解锁";
+      }
       button.title = `${isLocked ? "取消锁定 " : "锁定 "}${axis}`;
       button.classList.toggle("active", isLocked);
     });
@@ -212,12 +217,19 @@
     }
 
     topmostButton.classList.toggle("active", isOnTop);
-    topmostButton.textContent = isOnTop ? "📌" : "📍";
+    const iconEl = topmostButton.querySelector<HTMLImageElement>(".icon");
+    if (iconEl) {
+      iconEl.src = isOnTop ? "icons/pin.svg" : "icons/pin-off.svg";
+    }
     topmostButton.title = isOnTop ? "当前已置顶，点击取消置顶" : "当前未置顶，点击开启置顶";
   }
 
-  function syncTopmostState(): void {
+  function syncTopmostState(retries = 5): void {
     void api<boolean>("get_on_top").then((isOnTop) => {
+      if (isOnTop === null && retries > 0) {
+        setTimeout(() => syncTopmostState(retries - 1), 200);
+        return;
+      }
       updateTopmostButton(Boolean(isOnTop));
     });
   }
@@ -589,10 +601,15 @@
 
         const text = formatOklch();
         void api("copy_to_clipboard", text);
-        copyButton.textContent = "✅ 已复制";
+
+        if (copyLabel) {
+          copyLabel.textContent = "已复制";
+        }
 
         window.setTimeout(() => {
-          copyButton.textContent = "📋 复制 OKLCH";
+          if (copyLabel) {
+            copyLabel.textContent = "复制 OKLCH";
+          }
         }, 1500);
       });
     }
@@ -645,9 +662,28 @@
     }
   }
 
+  // inject help tooltip content from <template>
+  const helpTmpl = document.getElementById("tmpl-help") as HTMLTemplateElement | null;
+  const helpTooltip = document.querySelector(".help-tooltip");
+  if (helpTmpl && helpTooltip) {
+    helpTooltip.appendChild(helpTmpl.content.cloneNode(true));
+  }
+
   bindSliderInteractions();
   bindToolbarButtons();
   bindWindowControls();
+
+  // title-bar drag
+  const titleBar = document.querySelector(".title-bar") as HTMLElement | null;
+  if (titleBar) {
+    titleBar.addEventListener("mousedown", (event: MouseEvent) => {
+      // only start drag on left button, not on interactive elements
+      if (event.button !== 0) return;
+      const target = event.target as HTMLElement;
+      if (target.closest("button, input, .help-popover")) return;
+      void api("start_window_drag");
+    });
+  }
   syncTopmostState();
   setOKLCH(state.L, state.C, state.H);
 

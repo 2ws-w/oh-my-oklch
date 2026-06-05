@@ -402,6 +402,32 @@ class Bridge:
         if self._window:
             self._window.minimize()
 
+    def start_window_drag(self):
+        """Begin a window drag from a custom title bar (mousedown).
+        Must be dispatched on the native UI thread."""
+        native = None
+        hwnd = None
+        if self._window and getattr(self._window, "native", None):
+            try:
+                native = self._window.native
+                hwnd = int(native.Handle.ToInt64())
+            except Exception:
+                pass
+        if not hwnd:
+            return
+
+        WM_NCLBUTTONDOWN = 0x00A1
+        HTCAPTION = 2
+
+        def _drag():
+            ctypes.windll.user32.ReleaseCapture()
+            ctypes.windll.user32.SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0)
+
+        if native is not None and native.InvokeRequired:
+            native.Invoke(Action(_drag))
+        else:
+            _drag()
+
     def close_window(self):
         if self._window:
             self._window.destroy()

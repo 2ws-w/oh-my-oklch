@@ -1,89 +1,116 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>oh-my-oklch</title>
-<link rel="stylesheet" href="css/style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>oh-my-oklch</title>
+  <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
 
+<!-- ================================================================== -->
+<!--  Help tooltip  (injected by app.js to keep the main layout lean)   -->
+<!-- ================================================================== -->
+<template id="tmpl-help">
+  <div class="compact-row">
+    <span class="c-badge b-l">L 明度</span>
+    <span class="c-desc">越大越亮，越小越暗。</span>
+  </div>
+  <div class="compact-row">
+    <span class="c-badge b-c">C 彩度</span>
+    <span class="c-desc">越大越鲜艳，越小越灰。</span>
+  </div>
+  <div class="compact-row">
+    <span class="c-badge b-h">H 色相</span>
+    <span class="c-desc">表示颜色在色环上的角度。</span>
+  </div>
+  <div class="compact-split"></div>
+  <div class="compact-row-gamut">
+    <span class="g-tag t-srgb">sRGB</span>
+    <span class="g-tag t-p3">P3 广色域</span>
+    <span class="g-tag t-out">超出</span>
+  </div>
+  <p class="gamut-sub-desc">P3 与超出色域在普通屏幕上会失真。</p>
+  <div class="compact-split"></div>
+  <div class="compact-diff">
+    <p><strong>OKLCH：</strong>人眼感知，调色最直观。</p>
+    <p><strong>RGB / HEX：</strong>偏设备数值，适合代码输出。</p>
+    <p><strong>HSV / HSL：</strong>易上手，但知觉变化不均匀。</p>
+  </div>
+</template>
+
+<!-- ================================================================== -->
+<!--  App shell                                                         -->
+<!-- ================================================================== -->
 <div id="app">
 
-  <!-- title bar (drag handle) — only this area moves the window -->
+  <!-- ── title bar ─────────────────────────────────────────────── -->
   <div class="title-bar">
     <div class="title-main">
       <h1>oh-my-oklch</h1>
       <div class="help-popover">
-        <button
-          type="button"
-          class="help-trigger"
-          aria-label="查看 OKLCH 帮助说明"
-          title="查看 OKLCH 帮助说明"
-        >?</button>
-        <div class="help-tooltip" role="tooltip">
-          <div class="help-section">
-            <span class="help-heading">OKLCH 含义</span>
-            <p><strong>L</strong> 是明度，越大越亮，越小越暗。</p>
-            <p><strong>C</strong> 是彩度，越大越鲜艳，越小越灰。</p>
-            <p><strong>H</strong> 是色相，表示颜色在色环上的角度。</p>
-          </div>
-          <div class="help-section">
-            <span class="help-heading">色域提示</span>
-            <p><strong>sRGB</strong>：大多数屏幕、网页和常规软件都能稳定显示。</p>
-            <p><strong>P3</strong>：比 sRGB 更宽的显示范围，部分广色域屏幕才能较准确显示。</p>
-            <p><strong>超出</strong>：连 P3 也放不下，这类颜色在普通显示设备上会被压缩或失真。</p>
-          </div>
-          <div class="help-section">
-            <span class="help-heading">和其他模式区别</span>
-            <p><strong>OKLCH</strong> 更接近人眼感受，调亮度和调彩度时更直观。</p>
-            <p><strong>RGB / HEX</strong> 更偏设备数值，适合输出，不适合直接理解颜色关系。</p>
-            <p><strong>HSV / HSL</strong> 更容易上手，但明暗和饱和变化不够均匀。</p>
-          </div>
-        </div>
+        <button type="button" class="help-trigger">i</button>
+        <div class="help-tooltip" role="tooltip"></div>
       </div>
     </div>
     <div class="window-actions">
-      <button id="btn-toggle-topmost" title="切换置顶">📌</button>
-      <button id="btn-min" title="最小化">─</button>
-      <button id="btn-close" title="关闭">✕</button>
+      <button id="btn-toggle-topmost" title="切换置顶">
+        <img class="icon" src="icons/pin.svg" alt="置顶" />
+      </button>
+      <button id="btn-min" title="最小化">
+        <img class="icon" src="icons/minimize.svg" alt="最小化" />
+      </button>
+      <button id="btn-close" title="关闭">
+        <img class="icon" src="icons/close.svg" alt="关闭" />
+      </button>
     </div>
   </div>
 
-  <!-- sliders -->
+  <!-- ── sliders  ──────────────────────────────────────────────── -->
   <div class="controls">
+
     <div class="slider-card slider-l">
       <div class="slider-row">
         <div class="slider-meta">
-          <span class="slider-title">Lightness（明度）</span>
-          <button id="btn-lock-l" class="slider-lock" title="锁定 Lightness">🔓</button>
+          <span class="slider-title"><strong>Lightness（明度）</strong></span>
+          <button id="btn-lock-l" class="slider-lock" title="锁定 Lightness">
+            <img class="icon" src="icons/unlock.svg" alt="锁定" />
+          </button>
         </div>
-        <input class="slider-input" type="text" value="0.5">
+        <input class="slider-input" type="text" value="0.5" />
       </div>
       <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
     </div>
+
     <div class="slider-card slider-c">
       <div class="slider-row">
         <div class="slider-meta">
-          <span class="slider-title">Chroma（彩度）</span>
-          <button id="btn-lock-c" class="slider-lock" title="锁定 Chroma">🔓</button>
+          <span class="slider-title"><strong>Chroma（彩度）</strong></span>
+          <button id="btn-lock-c" class="slider-lock" title="锁定 Chroma">
+            <img class="icon" src="icons/unlock.svg" alt="锁定" />
+          </button>
         </div>
-        <input class="slider-input" type="text" value="0.15">
+        <input class="slider-input" type="text" value="0.15" />
       </div>
       <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
     </div>
+
     <div class="slider-card slider-h">
       <div class="slider-row">
         <div class="slider-meta">
-          <span class="slider-title">Hue（色相）</span>
-          <button id="btn-lock-h" class="slider-lock" title="锁定 Hue">🔓</button>
+          <span class="slider-title"><strong>Hue（色相）</strong></span>
+          <button id="btn-lock-h" class="slider-lock" title="锁定 Hue">
+            <img class="icon" src="icons/unlock.svg" alt="锁定" />
+          </button>
         </div>
-        <input class="slider-input" type="text" value="180">
+        <input class="slider-input" type="text" value="180" />
       </div>
       <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
     </div>
+
   </div>
 
+  <!-- ── current color readout ─────────────────────────────────── -->
   <div class="current-panel" id="swatch">
     <div class="current-preview"></div>
     <div class="current-panel-main">
@@ -96,13 +123,17 @@
     </div>
   </div>
 
-  <!-- toolbar -->
+  <!-- ── toolbar ───────────────────────────────────────────────── -->
   <div class="toolbar">
-    <button id="btn-pick" class="btn-primary">🎯 取色</button>
-    <button id="btn-copy" class="btn-primary">📋 复制 OKLCH</button>
+    <button id="btn-pick" class="btn-primary">
+      <img class="icon" src="icons/eyedropper.svg" alt="" /> <span class="btn-label">取色</span>
+    </button>
+    <button id="btn-copy" class="btn-primary">
+      <img class="icon" src="icons/copy.svg" alt="" /> <span class="btn-label">复制 OKLCH</span>
+    </button>
   </div>
 
-</div>
+</div><!-- /#app -->
 
 <script src="js/color.js"></script>
 <script src="js/app.js"></script>
