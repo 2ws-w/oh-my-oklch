@@ -105,10 +105,9 @@
     </div>
   </div>
 
-  <!-- ── sliders  ──────────────────────────────────────────────── -->
-  <div class="controls">
-
-    <div class="slider-card slider-l">
+  <div class="panel-grid">
+    <!-- ── sliders  ──────────────────────────────────────────────── -->
+    <div class="slider-card slider-l" data-short="L">
       <div class="slider-row">
         <div class="slider-meta">
           <span class="slider-title"><strong>Lightness（明度）</strong></span>
@@ -121,7 +120,7 @@
       <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
     </div>
 
-    <div class="slider-card slider-c">
+    <div class="slider-card slider-c" data-short="C">
       <div class="slider-row">
         <div class="slider-meta">
           <span class="slider-title"><strong>Chroma（彩度）</strong></span>
@@ -134,7 +133,7 @@
       <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
     </div>
 
-    <div class="slider-card slider-h">
+    <div class="slider-card slider-h" data-short="H">
       <div class="slider-row">
         <div class="slider-meta">
           <span class="slider-title"><strong>Hue（色相）</strong></span>
@@ -147,18 +146,18 @@
       <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
     </div>
 
-  </div>
-
-  <!-- ── current color readout ─────────────────────────────────── -->
-  <div class="current-panel" id="swatch">
-    <div class="current-preview"></div>
-    <div class="current-panel-main">
-      <div class="swatch-hex-row">
-        <span class="swatch-hex">oklch(0.92 0.05 320)</span>
-        <span class="gamut-warning">超出 sRGB</span>
+    <!-- ── current color readout ─────────────────────────────────── -->
+    <div class="current-panel" id="swatch">
+      <div class="current-preview"></div>
+      <div class="current-panel-main">
+        <div class="swatch-summary-row">
+          <span class="swatch-hex">oklch(0.92 0.05 320)</span>
+          <span class="gamut-warning">超出 sRGB</span>
+        </div>
+        <span class="swatch-subhex">#F3DCF7</span>
+        <span class="swatch-meta swatch-hsv">HSV 290 11% 97%</span>
+        <span class="swatch-meta swatch-hsl">HSL 290 11% 97%</span>
       </div>
-      <span class="swatch-subhex">#F3DCF7</span>
-      <span class="swatch-meta">HSV 290 11% 97%</span>
     </div>
   </div>
 
@@ -170,10 +169,12 @@
     <button id="btn-copy" class="btn-primary">
       <img class="icon" src="icons/copy.svg" alt="" /> <span class="btn-label">复制 OKLCH</span>
     </button>
-    <button id="btn-hotkey" class="btn-wide">
-      <span class="btn-label">热键 Ctrl+1</span>
+    <button id="btn-settings" class="btn-icon" title="设置">
+      <img class="icon" src="icons/settings.svg" alt="设置" />
     </button>
   </div>
+
+  <div id="window-resize-handle" title="拖动调整窗口大小" aria-label="拖动调整窗口大小"></div>
 
 </div><!-- /#app -->
 

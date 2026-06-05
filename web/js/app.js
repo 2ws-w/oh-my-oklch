@@ -6,6 +6,12 @@
  */
 (() => {
     "use strict";
+    const LAYOUT_MODES = ["layout-full", "layout-compact", "layout-minimal"];
+    const LAYOUT_FIT_SLOP = {
+        "layout-full": 24,
+        "layout-compact": 64,
+        "layout-minimal": 0,
+    };
     const AXES = ["L", "C", "H"];
     const RANGES = { L: [0, 1], C: [0, 0.47], H: [0, 360] };
     const STEPS = { L: 0.001, C: 0.001, H: 0.01 };
@@ -33,6 +39,7 @@
         lockC: false,
         lockH: false,
     };
+    let currentPickHotkey = "Ctrl+1";
     function getColorMath() {
         if (!window.OKLCH) {
             throw new Error("OKLCH runtime is not loaded.");
@@ -56,16 +63,18 @@
     const currentPreview = query(".current-preview");
     const swatchHex = query(".swatch-hex");
     const swatchSubhex = query(".swatch-subhex");
-    const swatchMeta = query(".swatch-meta");
+    const swatchHsv = query(".swatch-hsv");
+    const swatchHsl = query(".swatch-hsl");
     const gamutWarn = query(".gamut-warning");
     const topmostButton = document.getElementById("btn-toggle-topmost");
     const copyButton = document.getElementById("btn-copy");
     const copyLabel = copyButton?.querySelector(".btn-label") ?? null;
     const pickButton = document.getElementById("btn-pick");
-    const hotkeyButton = document.getElementById("btn-hotkey");
-    const hotkeyLabel = hotkeyButton?.querySelector(".btn-label") ?? null;
+    const settingsButton = document.getElementById("btn-settings");
     const closeButton = document.getElementById("btn-close");
     const minButton = document.getElementById("btn-min");
+    const resizeHandle = document.getElementById("window-resize-handle");
+    const appRoot = document.getElementById("app");
     function roundToStep(value, step) {
         return Math.round(value / step) * step;
     }
@@ -90,8 +99,43 @@
         }
         return formatted.replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1");
     }
+    function getLayoutMode() {
+        for (const mode of LAYOUT_MODES) {
+            if (document.body.classList.contains(mode)) {
+                return mode;
+            }
+        }
+        return "layout-full";
+    }
+    function isMinimalLayout() {
+        return getLayoutMode() === "layout-minimal";
+    }
+    function setLayoutMode(mode) {
+        LAYOUT_MODES.forEach((name) => {
+            document.body.classList.toggle(name, name === mode);
+        });
+    }
+    function formatMinimalAxisValue(axis, value) {
+        if (axis === "H") {
+            return String(Math.round(sanitizeAxisValue(axis, value)));
+        }
+        return String(Math.round(sanitizeAxisValue(axis, value) * 100));
+    }
+    function parseDisplayedAxisValue(axis, text) {
+        const numeric = evaluateExpr(text);
+        if (!isMinimalLayout()) {
+            return numeric;
+        }
+        if (axis === "H") {
+            return numeric;
+        }
+        return numeric / 100;
+    }
     function formatOklch() {
         return `oklch(${formatAxisValue("L", state.L)}, ${formatAxisValue("C", state.C)}, ${formatAxisValue("H", state.H)})`;
+    }
+    function formatMinimalSwatchOverlay() {
+        return `oklch(${Math.round(state.L * 100)}, ${Math.round(state.C * 100)}, ${Math.round(state.H)})`;
     }
     function formatPercent(value) {
         return `${Math.round(value * 100)}%`;
@@ -153,6 +197,7 @@
         document.documentElement.style.setProperty("--slider-thumb-color", state.hex);
         if (currentPreview) {
             currentPreview.style.backgroundColor = state.hex;
+            currentPreview.dataset.oklchOverlay = formatMinimalSwatchOverlay();
         }
         if (swatchHex) {
             swatchHex.textContent = formatOklch();
@@ -160,9 +205,11 @@
         if (swatchSubhex) {
             swatchSubhex.textContent = state.hex;
         }
-        if (swatchMeta) {
-            swatchMeta.textContent =
-                `HSV ${hsv.h} ${formatPercent(hsv.s)} ${formatPercent(hsv.v)}  |  HSL ${hsl.h} ${formatPercent(hsl.s)} ${formatPercent(hsl.l)}`;
+        if (swatchHsv) {
+            swatchHsv.textContent = `HSV ${hsv.h} ${formatPercent(hsv.s)} ${formatPercent(hsv.v)}`;
+        }
+        if (swatchHsl) {
+            swatchHsl.textContent = `HSL ${hsl.h} ${formatPercent(hsl.s)} ${formatPercent(hsl.l)}`;
         }
         if (gamutWarn) {
             gamutWarn.classList.toggle("show", state.gamut !== "srgb");
@@ -182,7 +229,7 @@
         }
         const range = RANGES[axis];
         thumb.style.left = `${((state[axis] - range[0]) / (range[1] - range[0])) * 100}%`;
-        input.value = formatAxisValue(axis, state[axis]);
+        input.value = isMinimalLayout() ? formatMinimalAxisValue(axis, state[axis]) : formatAxisValue(axis, state[axis]);
     }
     function updateLockButtons() {
         AXES.forEach((axis) => {
@@ -237,17 +284,19 @@
             renderSliderGradients();
         });
     }
-    function updateHotkeyButton(hotkey) {
-        if (!hotkeyButton || !hotkeyLabel) {
+    function updateSettingsButton(hotkey) {
+        if (!settingsButton) {
             return;
         }
         const normalized = (hotkey || "").trim();
-        hotkeyLabel.textContent = normalized ? `热键 ${normalized}` : "热键 已关闭";
-        hotkeyButton.title = normalized ? `当前全局取色热键：${normalized}` : "当前未启用全局取色热键";
+        currentPickHotkey = normalized || "";
+        const label = normalized ? `设置（当前热键：${normalized}）` : "设置（当前未启用全局热键）";
+        settingsButton.title = label;
+        settingsButton.setAttribute("aria-label", label);
     }
     function syncPickHotkey() {
         void api("get_pick_hotkey").then((hotkey) => {
-            updateHotkeyButton(hotkey);
+            updateSettingsButton(hotkey);
         });
     }
     function refreshUIDeferred() {
@@ -257,6 +306,26 @@
         });
         updateLockButtons();
         scheduleGradientRender();
+    }
+    function layoutModeFits(mode) {
+        if (!appRoot) {
+            return true;
+        }
+        setLayoutMode(mode);
+        document.body.classList.add("measuring-layout");
+        const fits = appRoot.scrollHeight <= window.innerHeight + LAYOUT_FIT_SLOP[mode];
+        document.body.classList.remove("measuring-layout");
+        return fits;
+    }
+    function applyViewportSizing() {
+        const previousMode = getLayoutMode();
+        const nextMode = LAYOUT_MODES.find((mode) => layoutModeFits(mode)) ?? "layout-minimal";
+        setLayoutMode(nextMode);
+        if (previousMode !== nextMode) {
+            AXES.forEach((axis) => {
+                updateSliderUI(axis);
+            });
+        }
     }
     function setOKLCH(L, C, H, options) {
         const deferGradients = Boolean(options?.deferGradients);
@@ -525,11 +594,13 @@
             });
             input.addEventListener("change", () => {
                 try {
-                    const value = evaluateExpr(input.value);
+                    const value = parseDisplayedAxisValue(axis, input.value);
                     applyAxisValue(axis, value);
                 }
                 catch {
-                    input.value = formatAxisValue(axis, state[axis]);
+                    input.value = isMinimalLayout()
+                        ? formatMinimalAxisValue(axis, state[axis])
+                        : formatAxisValue(axis, state[axis]);
                 }
             });
             input.addEventListener("keydown", (event) => {
@@ -563,6 +634,8 @@
     let pickPollTimeout = null;
     let hotkeyPickWatchTimer = null;
     let pickAnimateTimer = null;
+    let saveWindowSizeTimer = null;
+    let windowResizeFrame = null;
     function stopPickPolling() {
         if (pickPollTimer !== null) {
             window.clearInterval(pickPollTimer);
@@ -584,6 +657,26 @@
             document.body.classList.remove("pick-animating");
             pickAnimateTimer = null;
         }, 260);
+    }
+    function persistWindowSize() {
+        if (saveWindowSizeTimer !== null) {
+            window.clearTimeout(saveWindowSizeTimer);
+        }
+        saveWindowSizeTimer = window.setTimeout(() => {
+            saveWindowSizeTimer = null;
+            void api("save_window_size", window.innerWidth, window.innerHeight);
+        }, 180);
+    }
+    function handleViewportResize() {
+        applyViewportSizing();
+        if (windowResizeFrame !== null) {
+            window.cancelAnimationFrame(windowResizeFrame);
+        }
+        windowResizeFrame = window.requestAnimationFrame(() => {
+            windowResizeFrame = null;
+            scheduleGradientRender();
+        });
+        persistWindowSize();
     }
     function beginPickPolling() {
         stopPickPolling();
@@ -650,17 +743,16 @@
                 startPick();
             });
         }
-        if (hotkeyButton) {
-            hotkeyButton.addEventListener("click", (event) => {
+        if (settingsButton) {
+            settingsButton.addEventListener("click", (event) => {
                 event.stopPropagation();
-                const currentHotkey = hotkeyLabel?.textContent?.replace(/^热键\s*/, "").trim() || "Ctrl+1";
-                const input = window.prompt("输入全局取色热键，例如 Ctrl+1、Ctrl+Shift+C。留空可关闭全局热键。", currentHotkey === "已关闭" ? "" : currentHotkey);
+                const input = window.prompt("输入全局取色热键，例如 Ctrl+1、Ctrl+Shift+C。留空可关闭全局热键。", currentPickHotkey || "");
                 if (input === null) {
                     return;
                 }
                 void api("set_pick_hotkey", input)
                     .then((hotkey) => {
-                    updateHotkeyButton(hotkey);
+                    updateSettingsButton(hotkey);
                 })
                     .catch((error) => {
                     const message = error instanceof Error ? error.message : "热键设置失败。";
@@ -702,6 +794,19 @@
             });
         }
     }
+    function bindResizeHandle() {
+        if (!resizeHandle) {
+            return;
+        }
+        resizeHandle.addEventListener("pointerdown", (event) => {
+            if (event.pointerType === "mouse" && event.button !== 0) {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            void api("start_window_resize");
+        });
+    }
     // inject help tooltip content from <template>
     const helpTmpl = document.getElementById("tmpl-help");
     const helpTooltip = document.querySelector(".help-tooltip");
@@ -711,6 +816,7 @@
     bindSliderInteractions();
     bindToolbarButtons();
     bindWindowControls();
+    bindResizeHandle();
     // title-bar drag
     const titleBar = document.querySelector(".title-bar");
     if (titleBar) {
@@ -725,11 +831,13 @@
         });
     }
     window.requestAnimationFrame(() => {
+        applyViewportSizing();
         syncTopmostState();
         syncPickHotkey();
         startHotkeyPickWatcher();
         setOKLCH(state.L, state.C, state.H, { deferGradients: true });
         document.body.classList.add("app-ready");
     });
+    window.addEventListener("resize", handleViewportResize);
     console.log("[oh-my-oklch] ready (TypeScript color runtime)");
 })();

@@ -7,6 +7,13 @@
 ((): void => {
   "use strict";
 
+  const LAYOUT_MODES = ["layout-full", "layout-compact", "layout-minimal"] as const;
+  type LayoutMode = (typeof LAYOUT_MODES)[number];
+  const LAYOUT_FIT_SLOP: Record<LayoutMode, number> = {
+    "layout-full": 24,
+    "layout-compact": 64,
+    "layout-minimal": 0,
+  };
   const AXES: Axis[] = ["L", "C", "H"];
   const RANGES: Record<Axis, [number, number]> = { L: [0, 1], C: [0, 0.47], H: [0, 360] };
   const STEPS: Record<Axis, number> = { L: 0.001, C: 0.001, H: 0.01 };
@@ -36,6 +43,7 @@
     lockC: false,
     lockH: false,
   };
+  let currentPickHotkey = "Ctrl+1";
 
   function getColorMath(): OKLCHApi {
     if (!window.OKLCH) {
@@ -67,16 +75,18 @@
   const currentPreview = query<HTMLElement>(".current-preview");
   const swatchHex = query<HTMLElement>(".swatch-hex");
   const swatchSubhex = query<HTMLElement>(".swatch-subhex");
-  const swatchMeta = query<HTMLElement>(".swatch-meta");
+  const swatchHsv = query<HTMLElement>(".swatch-hsv");
+  const swatchHsl = query<HTMLElement>(".swatch-hsl");
   const gamutWarn = query<HTMLElement>(".gamut-warning");
   const topmostButton = document.getElementById("btn-toggle-topmost") as HTMLButtonElement | null;
   const copyButton = document.getElementById("btn-copy") as HTMLButtonElement | null;
   const copyLabel = copyButton?.querySelector<HTMLElement>(".btn-label") ?? null;
   const pickButton = document.getElementById("btn-pick") as HTMLButtonElement | null;
-  const hotkeyButton = document.getElementById("btn-hotkey") as HTMLButtonElement | null;
-  const hotkeyLabel = hotkeyButton?.querySelector<HTMLElement>(".btn-label") ?? null;
+  const settingsButton = document.getElementById("btn-settings") as HTMLButtonElement | null;
   const closeButton = document.getElementById("btn-close") as HTMLButtonElement | null;
   const minButton = document.getElementById("btn-min") as HTMLButtonElement | null;
+  const resizeHandle = document.getElementById("window-resize-handle") as HTMLElement | null;
+  const appRoot = document.getElementById("app") as HTMLElement | null;
 
   function roundToStep(value: number, step: number): number {
     return Math.round(value / step) * step;
@@ -110,11 +120,57 @@
     return formatted.replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1");
   }
 
+  function getLayoutMode(): LayoutMode {
+    for (const mode of LAYOUT_MODES) {
+      if (document.body.classList.contains(mode)) {
+        return mode;
+      }
+    }
+
+    return "layout-full";
+  }
+
+  function isMinimalLayout(): boolean {
+    return getLayoutMode() === "layout-minimal";
+  }
+
+  function setLayoutMode(mode: LayoutMode): void {
+    LAYOUT_MODES.forEach((name) => {
+      document.body.classList.toggle(name, name === mode);
+    });
+  }
+
+  function formatMinimalAxisValue(axis: Axis, value: number): string {
+    if (axis === "H") {
+      return String(Math.round(sanitizeAxisValue(axis, value)));
+    }
+
+    return String(Math.round(sanitizeAxisValue(axis, value) * 100));
+  }
+
+  function parseDisplayedAxisValue(axis: Axis, text: string): number {
+    const numeric = evaluateExpr(text);
+
+    if (!isMinimalLayout()) {
+      return numeric;
+    }
+
+    if (axis === "H") {
+      return numeric;
+    }
+
+    return numeric / 100;
+  }
+
   function formatOklch(): string {
     return `oklch(${formatAxisValue("L", state.L)}, ${formatAxisValue("C", state.C)}, ${formatAxisValue(
       "H",
       state.H,
     )})`;
+  }
+
+  function formatMinimalSwatchOverlay(): string {
+    return `oklch(${Math.round(state.L * 100)}, ${Math.round(state.C * 100)}, ${Math.round(state.H)})`;
   }
 
   function formatPercent(value: number): string {
@@ -180,6 +236,7 @@
 
     if (currentPreview) {
       currentPreview.style.backgroundColor = state.hex;
+      currentPreview.dataset.oklchOverlay = formatMinimalSwatchOverlay();
     }
 
     if (swatchHex) {
@@ -190,9 +247,12 @@
       swatchSubhex.textContent = state.hex;
     }
 
-    if (swatchMeta) {
-      swatchMeta.textContent =
-        `HSV ${hsv.h} ${formatPercent(hsv.s)} ${formatPercent(hsv.v)}  |  HSL ${hsl.h} ${formatPercent(hsl.s)} ${formatPercent(hsl.l)}`;
+    if (swatchHsv) {
+      swatchHsv.textContent = `HSV ${hsv.h} ${formatPercent(hsv.s)} ${formatPercent(hsv.v)}`;
+    }
+
+    if (swatchHsl) {
+      swatchHsl.textContent = `HSL ${hsl.h} ${formatPercent(hsl.s)} ${formatPercent(hsl.l)}`;
     }
 
     if (gamutWarn) {
@@ -218,7 +278,7 @@
 
     const range = RANGES[axis];
     thumb.style.left = `${((state[axis] - range[0]) / (range[1] - range[0])) * 100}%`;
-    input.value = formatAxisValue(axis, state[axis]);
+    input.value = isMinimalLayout() ? formatMinimalAxisValue(axis, state[axis]) : formatAxisValue(axis, state[axis]);
   }
 
   function updateLockButtons(): void {
@@ -285,18 +345,20 @@
     });
   }
 
-  function updateHotkeyButton(hotkey: string | null | undefined): void {
-    if (!hotkeyButton || !hotkeyLabel) {
+  function updateSettingsButton(hotkey: string | null | undefined): void {
+    if (!settingsButton) {
       return;
     }
     const normalized = (hotkey || "").trim();
-    hotkeyLabel.textContent = normalized ? `热键 ${normalized}` : "热键 已关闭";
-    hotkeyButton.title = normalized ? `当前全局取色热键：${normalized}` : "当前未启用全局取色热键";
+    currentPickHotkey = normalized || "";
+    const label = normalized ? `设置（当前热键：${normalized}）` : "设置（当前未启用全局热键）";
+    settingsButton.title = label;
+    settingsButton.setAttribute("aria-label", label);
   }
 
   function syncPickHotkey(): void {
     void api<string>("get_pick_hotkey").then((hotkey) => {
-      updateHotkeyButton(hotkey);
+      updateSettingsButton(hotkey);
     });
   }
 
@@ -309,6 +371,30 @@
 
     updateLockButtons();
     scheduleGradientRender();
+  }
+
+  function layoutModeFits(mode: LayoutMode): boolean {
+    if (!appRoot) {
+      return true;
+    }
+
+    setLayoutMode(mode);
+    document.body.classList.add("measuring-layout");
+    const fits = appRoot.scrollHeight <= window.innerHeight + LAYOUT_FIT_SLOP[mode];
+    document.body.classList.remove("measuring-layout");
+    return fits;
+  }
+
+  function applyViewportSizing(): void {
+    const previousMode = getLayoutMode();
+    const nextMode = LAYOUT_MODES.find((mode) => layoutModeFits(mode)) ?? "layout-minimal";
+    setLayoutMode(nextMode);
+
+    if (previousMode !== nextMode) {
+      AXES.forEach((axis) => {
+        updateSliderUI(axis);
+      });
+    }
   }
 
   function setOKLCH(
@@ -660,10 +746,12 @@
 
       input.addEventListener("change", () => {
         try {
-          const value = evaluateExpr(input.value);
+          const value = parseDisplayedAxisValue(axis, input.value);
           applyAxisValue(axis, value);
         } catch {
-          input.value = formatAxisValue(axis, state[axis]);
+          input.value = isMinimalLayout()
+            ? formatMinimalAxisValue(axis, state[axis])
+            : formatAxisValue(axis, state[axis]);
         }
       });
 
@@ -709,6 +797,8 @@
   let pickPollTimeout: number | null = null;
   let hotkeyPickWatchTimer: number | null = null;
   let pickAnimateTimer: number | null = null;
+  let saveWindowSizeTimer: number | null = null;
+  let windowResizeFrame: number | null = null;
 
   function stopPickPolling(): void {
     if (pickPollTimer !== null) {
@@ -733,6 +823,28 @@
       document.body.classList.remove("pick-animating");
       pickAnimateTimer = null;
     }, 260);
+  }
+
+  function persistWindowSize(): void {
+    if (saveWindowSizeTimer !== null) {
+      window.clearTimeout(saveWindowSizeTimer);
+    }
+    saveWindowSizeTimer = window.setTimeout(() => {
+      saveWindowSizeTimer = null;
+      void api("save_window_size", window.innerWidth, window.innerHeight);
+    }, 180);
+  }
+
+  function handleViewportResize(): void {
+    applyViewportSizing();
+    if (windowResizeFrame !== null) {
+      window.cancelAnimationFrame(windowResizeFrame);
+    }
+    windowResizeFrame = window.requestAnimationFrame(() => {
+      windowResizeFrame = null;
+      scheduleGradientRender();
+    });
+    persistWindowSize();
   }
 
   function beginPickPolling(): void {
@@ -813,20 +925,19 @@
       });
     }
 
-    if (hotkeyButton) {
-      hotkeyButton.addEventListener("click", (event: MouseEvent) => {
+    if (settingsButton) {
+      settingsButton.addEventListener("click", (event: MouseEvent) => {
         event.stopPropagation();
-        const currentHotkey = hotkeyLabel?.textContent?.replace(/^热键\s*/, "").trim() || "Ctrl+1";
         const input = window.prompt(
           "输入全局取色热键，例如 Ctrl+1、Ctrl+Shift+C。留空可关闭全局热键。",
-          currentHotkey === "已关闭" ? "" : currentHotkey,
+          currentPickHotkey || "",
         );
         if (input === null) {
           return;
         }
         void api<string>("set_pick_hotkey", input)
           .then((hotkey) => {
-            updateHotkeyButton(hotkey);
+            updateSettingsButton(hotkey);
           })
           .catch((error: unknown) => {
             const message = error instanceof Error ? error.message : "热键设置失败。";
@@ -876,6 +987,21 @@
     }
   }
 
+  function bindResizeHandle(): void {
+    if (!resizeHandle) {
+      return;
+    }
+
+    resizeHandle.addEventListener("pointerdown", (event: PointerEvent) => {
+      if (event.pointerType === "mouse" && event.button !== 0) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      void api("start_window_resize");
+    });
+  }
+
   // inject help tooltip content from <template>
   const helpTmpl = document.getElementById("tmpl-help") as HTMLTemplateElement | null;
   const helpTooltip = document.querySelector(".help-tooltip");
@@ -886,6 +1012,7 @@
   bindSliderInteractions();
   bindToolbarButtons();
   bindWindowControls();
+  bindResizeHandle();
 
   // title-bar drag
   const titleBar = document.querySelector(".title-bar") as HTMLElement | null;
@@ -900,12 +1027,15 @@
   }
 
   window.requestAnimationFrame(() => {
+    applyViewportSizing();
     syncTopmostState();
     syncPickHotkey();
     startHotkeyPickWatcher();
     setOKLCH(state.L, state.C, state.H, { deferGradients: true });
     document.body.classList.add("app-ready");
   });
+
+  window.addEventListener("resize", handleViewportResize);
 
   console.log("[oh-my-oklch] ready (TypeScript color runtime)");
 })();

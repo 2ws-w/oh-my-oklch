@@ -24,6 +24,7 @@ def main():
         sys.path.insert(0, base)
 
     bridge = Bridge()
+    initial_size = bridge.get_initial_window_size()
 
     # Use file:// URI to handle special chars in path (e.g. #)
     html_path = Path(base) / "web" / "index.html"
@@ -32,9 +33,9 @@ def main():
     window = webview.create_window(
         title="oh-my-oklch",
         url=html_url,
-        width=360,
-        height=660,
-        min_size=(320, 520),
+        width=initial_size["width"],
+        height=initial_size["height"],
+        min_size=(initial_size["min_width"], initial_size["min_height"]),
         frameless=True,
         on_top=True,
         easy_drag=False,

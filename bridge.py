@@ -19,6 +19,11 @@ import clr
 clr.AddReference("System")
 from System import Action
 
+DEFAULT_WINDOW_WIDTH = 360
+DEFAULT_WINDOW_HEIGHT = 660
+MIN_WINDOW_WIDTH = 240
+MIN_WINDOW_HEIGHT = 248
+
 
 def _to_json(obj) -> str:
     return json.dumps(obj, ensure_ascii=False)
@@ -224,6 +229,18 @@ class Bridge:
         with open(self._settings_path(), "w", encoding="utf-8") as f:
             json.dump(self._settings, f, ensure_ascii=False, indent=2)
 
+    def _sanitize_window_size(self, width, height):
+        try:
+            width = int(width)
+            height = int(height)
+        except Exception:
+            width = DEFAULT_WINDOW_WIDTH
+            height = DEFAULT_WINDOW_HEIGHT
+
+        width = max(MIN_WINDOW_WIDTH, min(1200, width))
+        height = max(MIN_WINDOW_HEIGHT, min(1400, height))
+        return width, height
+
     def _invoke_window_action(self, callback):
         if not self._window:
             return
@@ -368,6 +385,25 @@ class Bridge:
     def get_pick_hotkey(self) -> str:
         return self._settings.get("pick_hotkey", "")
 
+    def get_initial_window_size(self):
+        width, height = self._sanitize_window_size(
+            self._settings.get("window_width", DEFAULT_WINDOW_WIDTH),
+            self._settings.get("window_height", DEFAULT_WINDOW_HEIGHT),
+        )
+        return {
+            "width": width,
+            "height": height,
+            "min_width": MIN_WINDOW_WIDTH,
+            "min_height": MIN_WINDOW_HEIGHT,
+        }
+
+    def save_window_size(self, width: int, height: int):
+        width, height = self._sanitize_window_size(width, height)
+        self._settings["window_width"] = width
+        self._settings["window_height"] = height
+        self._save_settings()
+        return {"width": width, "height": height}
+
     def consume_pick_hotkey_request(self) -> bool:
         requested = self._hotkey_pick_requested
         self._hotkey_pick_requested = False
@@ -505,6 +541,31 @@ class Bridge:
             native.Invoke(Action(_drag))
         else:
             _drag()
+
+    def start_window_resize(self):
+        """Begin a bottom-right window resize from a custom resize handle."""
+        native = None
+        hwnd = None
+        if self._window and getattr(self._window, "native", None):
+            try:
+                native = self._window.native
+                hwnd = int(native.Handle.ToInt64())
+            except Exception:
+                pass
+        if not hwnd:
+            return
+
+        WM_NCLBUTTONDOWN = 0x00A1
+        HTBOTTOMRIGHT = 17
+
+        def _resize():
+            ctypes.windll.user32.ReleaseCapture()
+            ctypes.windll.user32.SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTBOTTOMRIGHT, 0)
+
+        if native is not None and native.InvokeRequired:
+            native.Invoke(Action(_resize))
+        else:
+            _resize()
 
     def close_window(self):
         try:
