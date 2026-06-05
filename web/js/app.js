@@ -62,6 +62,8 @@
     const copyButton = document.getElementById("btn-copy");
     const copyLabel = copyButton?.querySelector(".btn-label") ?? null;
     const pickButton = document.getElementById("btn-pick");
+    const hotkeyButton = document.getElementById("btn-hotkey");
+    const hotkeyLabel = hotkeyButton?.querySelector(".btn-label") ?? null;
     const closeButton = document.getElementById("btn-close");
     const minButton = document.getElementById("btn-min");
     function roundToStep(value, step) {
@@ -233,6 +235,19 @@
         gradientRenderFrame = window.requestAnimationFrame(() => {
             gradientRenderFrame = null;
             renderSliderGradients();
+        });
+    }
+    function updateHotkeyButton(hotkey) {
+        if (!hotkeyButton || !hotkeyLabel) {
+            return;
+        }
+        const normalized = (hotkey || "").trim();
+        hotkeyLabel.textContent = normalized ? `热键 ${normalized}` : "热键 已关闭";
+        hotkeyButton.title = normalized ? `当前全局取色热键：${normalized}` : "当前未启用全局取色热键";
+    }
+    function syncPickHotkey() {
+        void api("get_pick_hotkey").then((hotkey) => {
+            updateHotkeyButton(hotkey);
         });
     }
     function refreshUIDeferred() {
@@ -529,6 +544,24 @@
                 startPick();
             });
         }
+        if (hotkeyButton) {
+            hotkeyButton.addEventListener("click", (event) => {
+                event.stopPropagation();
+                const currentHotkey = hotkeyLabel?.textContent?.replace(/^热键\s*/, "").trim() || "Ctrl+1";
+                const input = window.prompt("输入全局取色热键，例如 Ctrl+1、Ctrl+Shift+C。留空可关闭全局热键。", currentHotkey === "已关闭" ? "" : currentHotkey);
+                if (input === null) {
+                    return;
+                }
+                void api("set_pick_hotkey", input)
+                    .then((hotkey) => {
+                    updateHotkeyButton(hotkey);
+                })
+                    .catch((error) => {
+                    const message = error instanceof Error ? error.message : "热键设置失败。";
+                    alert(message);
+                });
+            });
+        }
         AXES.forEach((axis) => {
             const button = document.getElementById(`btn-lock-${axis.toLowerCase()}`);
             if (!button) {
@@ -587,6 +620,7 @@
     }
     window.requestAnimationFrame(() => {
         syncTopmostState();
+        syncPickHotkey();
         setOKLCH(state.L, state.C, state.H, { deferGradients: true });
         document.body.classList.add("app-ready");
     });

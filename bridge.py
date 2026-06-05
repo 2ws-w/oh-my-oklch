@@ -5,10 +5,14 @@ Every public method on Bridge is callable from JS as:
     pywebview.api.method_name(arg1, arg2, ...)
 """
 
+import atexit
 import json
 import ctypes
 import os
+import queue
 import threading
+import time
+from ctypes import wintypes
 
 import clr
 
@@ -18,6 +22,136 @@ from System import Action
 
 def _to_json(obj) -> str:
     return json.dumps(obj, ensure_ascii=False)
+
+
+def _parse_pick_hotkey(hotkey: str):
+    text = (hotkey or "").strip()
+    if not text:
+        return "", 0, 0
+
+    parts = [part.strip() for part in text.replace(" ", "").split("+") if part.strip()]
+    if not parts:
+        return "", 0, 0
+
+    modifiers = 0
+    key_token = None
+    modifier_names = []
+    for part in parts:
+        lower = part.lower()
+        if lower in ("ctrl", "control"):
+            modifiers |= 0x0002
+            if "Ctrl" not in modifier_names:
+                modifier_names.append("Ctrl")
+        elif lower == "alt":
+            modifiers |= 0x0001
+            if "Alt" not in modifier_names:
+                modifier_names.append("Alt")
+        elif lower == "shift":
+            modifiers |= 0x0004
+            if "Shift" not in modifier_names:
+                modifier_names.append("Shift")
+        else:
+            if key_token is not None:
+                raise ValueError("热键只能包含一个主按键。")
+            key_token = part.upper()
+
+    if not modifiers:
+        raise ValueError("全局热键至少需要一个修饰键，例如 Ctrl+1。")
+    if key_token is None:
+        raise ValueError("请补充主按键，例如 Ctrl+1。")
+
+    if len(key_token) == 1 and "A" <= key_token <= "Z":
+        vk = ord(key_token)
+    elif len(key_token) == 1 and "0" <= key_token <= "9":
+        vk = ord(key_token)
+    elif key_token.startswith("F") and key_token[1:].isdigit():
+        fn = int(key_token[1:])
+        if 1 <= fn <= 24:
+            vk = 0x70 + fn - 1
+        else:
+            raise ValueError("功能键只支持 F1 到 F24。")
+    else:
+        raise ValueError("仅支持 A-Z、0-9、F1-F24 作为主按键。")
+
+    return "+".join(modifier_names + [key_token]), modifiers, vk
+
+
+class GlobalHotkeyManager:
+    HOTKEY_ID = 1
+    WM_HOTKEY = 0x0312
+    PM_REMOVE = 0x0001
+
+    def __init__(self, callback):
+        self._callback = callback
+        self._queue = queue.Queue()
+        self._ready = threading.Event()
+        self._current_hotkey = ""
+        self._registered = False
+        self._thread = threading.Thread(target=self._message_loop, daemon=True)
+        self._thread.start()
+        self._ready.wait(timeout=1.0)
+
+    def _message_loop(self):
+        user32 = ctypes.windll.user32
+        msg = wintypes.MSG()
+        self._ready.set()
+        running = True
+        while running:
+            try:
+                while True:
+                    command, payload = self._queue.get_nowait()
+                    if command == "set":
+                        event = payload["event"]
+                        result = payload["result"]
+                        try:
+                            if self._registered:
+                                user32.UnregisterHotKey(None, self.HOTKEY_ID)
+                                self._registered = False
+                            hotkey = payload["hotkey"]
+                            if hotkey[2]:
+                                if not user32.RegisterHotKey(None, self.HOTKEY_ID, hotkey[1], hotkey[2]):
+                                    raise RuntimeError("热键已被占用或当前系统不允许注册。")
+                                self._registered = True
+                            self._current_hotkey = hotkey[0]
+                            result["value"] = self._current_hotkey
+                        except Exception as exc:
+                            result["error"] = str(exc)
+                        finally:
+                            event.set()
+                    elif command == "stop":
+                        if self._registered:
+                            user32.UnregisterHotKey(None, self.HOTKEY_ID)
+                            self._registered = False
+                        self._current_hotkey = ""
+                        running = False
+                        break
+            except queue.Empty:
+                pass
+
+            while running and user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, self.PM_REMOVE):
+                if msg.message == self.WM_HOTKEY and msg.wParam == self.HOTKEY_ID:
+                    try:
+                        self._callback()
+                    except Exception:
+                        pass
+            time.sleep(0.01)
+
+    def set_hotkey(self, hotkey: str) -> str:
+        parsed = _parse_pick_hotkey(hotkey)
+        event = threading.Event()
+        result = {}
+        self._queue.put(("set", {"hotkey": parsed, "event": event, "result": result}))
+        event.wait(timeout=1.5)
+        if "error" in result:
+            raise RuntimeError(result["error"])
+        return result.get("value", "")
+
+    def get_hotkey(self) -> str:
+        return self._current_hotkey
+
+    def stop(self):
+        self._queue.put(("stop", {}))
+        self._thread.join(timeout=0.5)
 
 
 def _hex_to_rgb(hex_str: str):
@@ -47,6 +181,46 @@ class Bridge:
         self._on_top_state = True
         self._picker_prewarmed = False
         self._pick_token = 0
+        self._pick_in_progress = False
+        self._settings = self._load_settings()
+        self._hotkey_manager = GlobalHotkeyManager(self._on_pick_hotkey)
+        configured_hotkey = self._settings.get("pick_hotkey", "Ctrl+1")
+        try:
+            applied_hotkey = self._hotkey_manager.set_hotkey(configured_hotkey)
+        except Exception:
+            applied_hotkey = ""
+        self._settings["pick_hotkey"] = applied_hotkey
+        self._save_settings()
+        atexit.register(self._hotkey_manager.stop)
+
+    def _on_pick_hotkey(self):
+        if self._pick_in_progress:
+            return
+        self.start_screen_pick()
+
+    def _app_dir(self):
+        base = os.environ.get("APPDATA", os.path.expanduser("~"))
+        path = os.path.join(base, "oh-my-oklch")
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def _settings_path(self):
+        return os.path.join(self._app_dir(), "settings.json")
+
+    def _load_settings(self):
+        path = self._settings_path()
+        if not os.path.exists(path):
+            return {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_settings(self):
+        with open(self._settings_path(), "w", encoding="utf-8") as f:
+            json.dump(self._settings, f, ensure_ascii=False, indent=2)
 
     def _show_window(self):
         if self._window:
@@ -141,6 +315,10 @@ class Bridge:
         """
         from screengrab import PICK_CANCELLED, PICK_ERROR, pick_screen_color
 
+        if self._pick_in_progress:
+            return ""
+
+        self._pick_in_progress = True
         self._pick_token += 1
         pick_token = self._pick_token
         self._pending_pick = None
@@ -158,11 +336,11 @@ class Bridge:
 
             if pick_token == self._pick_token:
                 self._pending_pick = pick_result
+                self._pick_in_progress = False
                 if pick_result and pick_result.startswith("#"):
                     hex_str = pick_result
                     self.copy_to_clipboard(hex_str)
-
-            self._show_window()
+                self._show_window()
 
         t = threading.Thread(target=_pick, daemon=True)
         t.start()
@@ -172,6 +350,7 @@ class Bridge:
         from screengrab import PICK_CANCELLED, cancel_screen_pick
 
         self._pick_token += 1
+        self._pick_in_progress = False
         self._pending_pick = PICK_CANCELLED
         try:
             cancel_screen_pick()
@@ -179,6 +358,18 @@ class Bridge:
             pass
         self._show_window()
         return ""
+
+    def get_pick_hotkey(self) -> str:
+        return self._settings.get("pick_hotkey", "")
+
+    def set_pick_hotkey(self, hotkey: str) -> str:
+        try:
+            applied = self._hotkey_manager.set_hotkey(hotkey)
+        except Exception as exc:
+            raise ValueError(str(exc))
+        self._settings["pick_hotkey"] = applied
+        self._save_settings()
+        return applied
 
     def get_pending_pick(self) -> str:
         """Poll for completed screen pick.
@@ -199,8 +390,7 @@ class Bridge:
 
     def _palette_dir(self):
         import os
-        base = os.environ.get("APPDATA", os.path.expanduser("~"))
-        d = os.path.join(base, "oh-my-oklch", "palettes")
+        d = os.path.join(self._app_dir(), "palettes")
         os.makedirs(d, exist_ok=True)
         return d
 
@@ -306,6 +496,10 @@ class Bridge:
             _drag()
 
     def close_window(self):
+        try:
+            self._hotkey_manager.stop()
+        except Exception:
+            pass
         if self._window:
             self._window.destroy()
 

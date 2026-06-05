@@ -509,6 +509,10 @@ body {
               0 0 0 1px rgba(119, 98, 137, 0.06);
 }
 
+.toolbar .btn-wide {
+  grid-column: 1 / -1;
+}
+
 .toolbar .btn-primary {
   background: linear-gradient(135deg, #b67ad6 0%, #a461c9 100%);
   color: #fff;
