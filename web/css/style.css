@@ -95,6 +95,7 @@ body {
 }
 
 .title-bar h1 {
+  margin: 0;
   font-size: 14px;
   font-weight: 800;
   color: var(--text-dim);
@@ -178,10 +179,14 @@ body {
   position: relative;
 }
 
-.current-panel-head {
+.swatch-hex-row {
   display: flex;
-  align-items: center;
-  justify-content: flex-start;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.swatch-hex-row .swatch-hex {
+  flex: 0 1 auto;
 }
 
 .help-popover {
@@ -315,15 +320,12 @@ body {
 }
 
 .gamut-warning {
-  position: absolute;
-  top: 0;
-  right: 0;
   font-size: 10px;
-  color: #b55f8a;
-  display: block;
+  font-weight: 700;
+  color: #d4678c;
+  white-space: nowrap;
   visibility: hidden;
   pointer-events: none;
-  padding: 1px 0 0;
 }
 
 .gamut-warning.show {

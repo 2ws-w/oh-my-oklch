@@ -116,12 +116,37 @@
         const s = max === 0 ? 0 : delta / max;
         return { h: Math.round(h), s, v: max };
     }
+    function rgbToHsl(rgb) {
+        const [r, g, b] = rgb;
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        const delta = max - min;
+        const l = (max + min) / 2;
+        let h = 0;
+        if (delta !== 0) {
+            if (max === r) {
+                h = ((g - b) / delta) % 6;
+            }
+            else if (max === g) {
+                h = (b - r) / delta + 2;
+            }
+            else {
+                h = (r - g) / delta + 4;
+            }
+            h *= 60;
+            if (h < 0)
+                h += 360;
+        }
+        const s = delta === 0 ? 0 : delta / (1 - Math.abs(2 * l - 1));
+        return { h: Math.round(h), s, l };
+    }
     function updateSwatch() {
         const colorMath = getColorMath();
         state.hex = colorMath.oklchToHex(state.L, state.C, state.H);
         state.gamut = colorMath.gamutCheck(state.L, state.C, state.H);
         const rgb = colorMath.oklchToSrgb(state.L, state.C, state.H);
         const hsv = rgbToHsv(rgb);
+        const hsl = rgbToHsl(rgb);
         document.documentElement.style.setProperty("--slider-thumb-color", state.hex);
         if (currentPreview) {
             currentPreview.style.backgroundColor = state.hex;
@@ -133,7 +158,8 @@
             swatchSubhex.textContent = state.hex;
         }
         if (swatchMeta) {
-            swatchMeta.textContent = `HSV ${hsv.h} ${formatPercent(hsv.s)} ${formatPercent(hsv.v)}`;
+            swatchMeta.textContent =
+                `HSV ${hsv.h} ${formatPercent(hsv.s)} ${formatPercent(hsv.v)}  |  HSL ${hsl.h} ${formatPercent(hsl.s)} ${formatPercent(hsl.l)}`;
         }
         if (gamutWarn) {
             gamutWarn.classList.toggle("show", state.gamut !== "srgb");
