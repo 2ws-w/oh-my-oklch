@@ -13,18 +13,21 @@
   // ====================================================================
 
   var RANGES = { L: [0, 1], C: [0, 0.47], H: [0, 360] };
-  var STEPS = { L: 0.01, C: 0.01, H: 1 };
-  var C_SRGB = 0.37;
+  var STEPS = { L: 0.001, C: 0.001, H: 0.1 };
+  var PRECISIONS = { L: 3, C: 3, H: 1 };
+  var SLIDER_SAMPLES = 160;
+  var SNAP_THRESHOLD_PX = 6;
   var PICK_STATUS = {
     CANCELLED: "__CANCELLED__",
     ERROR: "__ERROR__",
   };
+  var sliderSnapPoints = { L: [], C: [], H: [] };
 
   var state = {
-    L: 0.63,
-    C: 0.17,
-    H: 280,
-    hex: "#B08AFF",
+    L: 0.92,
+    C: 0.05,
+    H: 320,
+    hex: "#F3DCF7",
     gamut: "srgb",
     lockL: false,
     lockC: false,
@@ -48,10 +51,39 @@
   // ====================================================================
 
   var $ = function (sel) { return document.querySelector(sel); };
-  var swatchEl = $(".swatch-preview");
+  var currentPreview = $(".current-preview");
   var swatchHex = $(".swatch-hex");
+  var swatchSubhex = $(".swatch-subhex");
   var gamutWarn = $(".gamut-warning");
   var topmostButton = document.getElementById("btn-toggle-topmost");
+
+  function roundToStep(value, step) {
+    return Math.round(value / step) * step;
+  }
+
+  function clampAxisValue(axis, value) {
+    var range = RANGES[axis];
+    return Math.max(range[0], Math.min(range[1], value));
+  }
+
+  function sanitizeAxisValue(axis, value) {
+    var rounded = roundToStep(clampAxisValue(axis, value), STEPS[axis]);
+    return parseFloat(rounded.toFixed(PRECISIONS[axis]));
+  }
+
+  function formatAxisValue(axis, value) {
+    return sanitizeAxisValue(axis, value)
+      .toFixed(PRECISIONS[axis])
+      .replace(/\.0+$/, "")
+      .replace(/(\.\d*?)0+$/, "$1");
+  }
+
+  function formatOklch() {
+    return "oklch(" +
+      formatAxisValue("L", state.L) + " " +
+      formatAxisValue("C", state.C) + " " +
+      formatAxisValue("H", state.H) + ")";
+  }
 
   // ====================================================================
   //  UI updates (all pure JS, no bridge)
@@ -60,8 +92,10 @@
   function updateSwatch() {
     state.hex = OKLCH.oklchToHex(state.L, state.C, state.H);
     state.gamut = OKLCH.gamutCheck(state.L, state.C, state.H);
-    swatchEl.style.backgroundColor = state.hex;
-    swatchHex.textContent = state.hex;
+    document.documentElement.style.setProperty("--slider-thumb-color", state.hex);
+    if (currentPreview) currentPreview.style.backgroundColor = state.hex;
+    swatchHex.textContent = formatOklch();
+    if (swatchSubhex) swatchSubhex.textContent = state.hex;
     gamutWarn.classList.toggle("show", state.gamut !== "srgb");
     gamutWarn.textContent =
       state.gamut === "p3" ? "超出 sRGB (P3)" :
@@ -75,14 +109,15 @@
     var input = row.querySelector(".slider-input");
     var range = RANGES[axis];
     thumb.style.left = ((state[axis] - range[0]) / (range[1] - range[0])) * 100 + "%";
-    input.value = state[axis];
+    input.value = formatAxisValue(axis, state[axis]);
   }
 
   function updateLockButtons() {
     ["L", "C", "H"].forEach(function (k) {
       var btn = document.getElementById("btn-lock-" + k.toLowerCase());
       if (btn) {
-        btn.textContent = (state["lock" + k] ? "🔒 " : "🔓 ") + k;
+        btn.textContent = state["lock" + k] ? "🔒" : "🔓";
+        btn.title = (state["lock" + k] ? "取消锁定 " : "锁定 ") + k;
         btn.classList.toggle("active", state["lock" + k]);
       }
     });
@@ -108,7 +143,6 @@
     updateSliderUI("H");
     updateLockButtons();
     renderSliderGradients();
-    updateFormatDisplay();
   }
 
   // ====================================================================
@@ -116,9 +150,9 @@
   // ====================================================================
 
   function setOKLCH(L, C, H) {
-    if (!state.lockL) state.L = L;
-    if (!state.lockC) state.C = C;
-    if (!state.lockH) state.H = H;
+    if (!state.lockL) state.L = sanitizeAxisValue("L", L);
+    if (!state.lockC) state.C = sanitizeAxisValue("C", C);
+    if (!state.lockH) state.H = sanitizeAxisValue("H", H);
     refreshUI();
     if (typeof window.onColorChanged === "function") {
       window.onColorChanged(state.L, state.C, state.H);
@@ -135,7 +169,6 @@
     if (!hex) return;
     var c = OKLCH.hexToOklch(hex);
     setOKLCH(c.L, c.C, c.H);
-    addToHistory(hex);
   };
 
   // ====================================================================
@@ -159,18 +192,22 @@
     canvas.height = H;
 
     var range = RANGES[axis];
-    var samples = 100;
+    var samples = SLIDER_SAMPLES;
     var triples = [];
+    var gamutStates = [];
     for (var i = 0; i <= samples; i++) {
       var val = range[0] + (i / samples) * (range[1] - range[0]);
-      triples.push([
+      var triple = [
         axis === "L" ? val : state.L,
         axis === "C" ? val : state.C,
         axis === "H" ? val : state.H,
-      ]);
+      ];
+      triples.push(triple);
+      gamutStates.push(OKLCH.gamutCheck(triple[0], triple[1], triple[2]));
     }
+    updateSliderSnapPoints(axis, gamutStates, range, samples);
 
-    var rgbs = OKLCH.batchOklchToRgb(triples);
+    var rgbs = OKLCH.batchPanelOklchToRgb(triples);
     var ctx = canvas.getContext("2d");
     var imageData = ctx.createImageData(W, H);
     var data = imageData.data;
@@ -187,14 +224,90 @@
       }
     }
     ctx.putImageData(imageData, 0, 0);
+    renderGamutOverlay(ctx, W, H, gamutStates, samples);
+  }
 
-    // sRGB boundary on C slider
-    if (axis === "C") {
-      var lineX = Math.round((C_SRGB / range[1]) * W);
-      ctx.beginPath(); ctx.moveTo(lineX, 0); ctx.lineTo(lineX, H);
-      ctx.strokeStyle = "rgba(255,100,100,0.5)";
-      ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
+  function updateSliderSnapPoints(axis, gamutStates, range, samples) {
+    var snapPoints = [];
+    var previousIsSrgb = gamutStates[0] === "srgb";
+    for (var i = 1; i < gamutStates.length; i++) {
+      var isSrgb = gamutStates[i] === "srgb";
+      if (isSrgb !== previousIsSrgb) {
+        var pct = i / samples;
+        snapPoints.push({
+          pct: pct,
+          value: sanitizeAxisValue(axis, range[0] + pct * (range[1] - range[0])),
+        });
+      }
+      previousIsSrgb = isSrgb;
     }
+    sliderSnapPoints[axis] = snapPoints;
+  }
+
+  function applyAxisValue(axis, value) {
+    var sanitized = sanitizeAxisValue(axis, value);
+    setOKLCH(
+      axis === "L" ? sanitized : state.L,
+      axis === "C" ? sanitized : state.C,
+      axis === "H" ? sanitized : state.H
+    );
+  }
+
+  function getSnappedAxisValue(axis, value, trackWidth) {
+    var snapPoints = sliderSnapPoints[axis] || [];
+    var range = RANGES[axis];
+    var pct = (value - range[0]) / (range[1] - range[0]);
+    var best = null;
+
+    snapPoints.forEach(function (point) {
+      var pxDistance = Math.abs(point.pct - pct) * trackWidth;
+      if (pxDistance <= SNAP_THRESHOLD_PX && (!best || pxDistance < best.distance)) {
+        best = { distance: pxDistance, value: point.value };
+      }
+    });
+
+    return best ? best.value : value;
+  }
+
+  function getAxisStepDelta(axis, direction, event) {
+    var step = STEPS[axis];
+    if (event && event.shiftKey) step *= 0.1;
+    if (event && (event.ctrlKey || event.metaKey)) step *= 10;
+    return direction * step;
+  }
+
+  function renderGamutOverlay(ctx, W, H, gamutStates, samples) {
+    var boundaryXs = [];
+    var previousGamut = null;
+
+    for (var x = 0; x < W; x++) {
+      var idx = Math.min(Math.round((x / W) * samples), gamutStates.length - 1);
+      var gamut = gamutStates[idx];
+      var isOut = gamut !== "srgb";
+      var previousIsOut = previousGamut !== null && previousGamut !== "srgb";
+
+      if (gamut !== previousGamut) {
+        if (previousGamut !== null && isOut !== previousIsOut) {
+          boundaryXs.push(x);
+        }
+      }
+
+      previousGamut = gamut;
+      if (!isOut) continue;
+
+      ctx.clearRect(x, 0, 1, H);
+    }
+
+    boundaryXs.forEach(function (x) {
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, 1);
+      ctx.lineTo(x + 0.5, H - 1);
+      ctx.strokeStyle = "rgba(148, 115, 171, 0.72)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    });
   }
 
   // ====================================================================
@@ -206,7 +319,6 @@
     if (!row) return;
     var track = row.querySelector(".slider-track");
     var input = row.querySelector(".slider-input");
-    var range = RANGES[axis];
 
     track.addEventListener("mousedown", function (e) {
       e.stopPropagation(); // block window drag
@@ -214,13 +326,10 @@
       var rect = track.getBoundingClientRect();
       function onMove(ev) {
         var pct = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-        var val = range[0] + pct * (range[1] - range[0]);
-        val = Math.round(val / STEPS[axis]) * STEPS[axis];
-        setOKLCH(
-          axis === "L" ? val : state.L,
-          axis === "C" ? val : state.C,
-          axis === "H" ? val : state.H
-        );
+        var range = RANGES[axis];
+        var rawVal = range[0] + pct * (range[1] - range[0]);
+        var snappedVal = getSnappedAxisValue(axis, rawVal, rect.width);
+        applyAxisValue(axis, snappedVal);
       }
       onMove(e);
       function onUp() {
@@ -234,28 +343,25 @@
     input.addEventListener("change", function () {
       try {
         var val = evaluateExpr(input.value);
-        var clamped = Math.max(range[0], Math.min(range[1], val));
-        setOKLCH(
-          axis === "L" ? clamped : state.L,
-          axis === "C" ? clamped : state.C,
-          axis === "H" ? clamped : state.H
-        );
-      } catch (_) { input.value = state[axis]; }
+        applyAxisValue(axis, val);
+      } catch (_) { input.value = formatAxisValue(axis, state[axis]); }
     });
 
     input.addEventListener("keydown", function (e) {
       if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         e.preventDefault();
-        var step = e.shiftKey ? STEPS[axis] * 0.1 : STEPS[axis];
-        var delta = e.key === "ArrowUp" ? step : -step;
-        var val = Math.max(range[0], Math.min(range[1], state[axis] + delta));
-        setOKLCH(
-          axis === "L" ? val : state.L,
-          axis === "C" ? val : state.C,
-          axis === "H" ? val : state.H
-        );
+        var delta = getAxisStepDelta(axis, e.key === "ArrowUp" ? 1 : -1, e);
+        applyAxisValue(axis, state[axis] + delta);
       }
     });
+
+    input.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      var direction = e.deltaY < 0 ? 1 : -1;
+      var delta = getAxisStepDelta(axis, direction, e);
+      applyAxisValue(axis, state[axis] + delta);
+    }, { passive: false });
   });
 
   function evaluateExpr(expr) {
@@ -266,49 +372,16 @@
   }
 
   // ====================================================================
-  //  Format switching
-  // ====================================================================
-
-  var currentFormat = "hex";
-  document.querySelectorAll(".fmt-btn").forEach(function (btn) {
-    btn.addEventListener("click", function (e) {
-      e.stopPropagation();
-      document.querySelectorAll(".fmt-btn").forEach(function (b) { b.classList.remove("active"); });
-      btn.classList.add("active");
-      currentFormat = btn.dataset.fmt;
-      updateFormatDisplay();
-    });
-  });
-
-  function updateFormatDisplay() {
-    switch (currentFormat) {
-      case "rgb":
-        var srgb = OKLCH.oklchToSrgb(state.L, state.C, state.H);
-        swatchHex.textContent = "rgb(" +
-          Math.round(Math.max(0, Math.min(1, srgb[0])) * 255) + ", " +
-          Math.round(Math.max(0, Math.min(1, srgb[1])) * 255) + ", " +
-          Math.round(Math.max(0, Math.min(1, srgb[2])) * 255) + ")";
-        break;
-      case "oklch":
-        swatchHex.textContent = "oklch(" + state.L.toFixed(2) + " " +
-          state.C.toFixed(2) + " " + Math.round(state.H) + ")";
-        break;
-      default:
-        swatchHex.textContent = state.hex;
-    }
-  }
-
-  // ====================================================================
   //  Toolbar buttons
   // ====================================================================
 
   document.getElementById("btn-copy").addEventListener("click", function (e) {
     e.stopPropagation();
-    var text = swatchHex.textContent;
+    var text = formatOklch();
     api("copy_to_clipboard", text);
     var btn = this;
     btn.textContent = "✅ 已复制";
-    setTimeout(function () { btn.textContent = "📋 复制"; }, 1500);
+    setTimeout(function () { btn.textContent = "📋 复制 OKLCH"; }, 1500);
   });
 
   var pickPollTimer = null;
@@ -372,103 +445,6 @@
   });
 
   // ====================================================================
-  //  Color history
-  // ====================================================================
-
-  var MAX_HISTORY = 24;
-  var history = [];
-
-  function loadHistory() {
-    try { history = JSON.parse(localStorage.getItem("ohmyoklch_history")) || []; }
-    catch (_) { history = []; }
-  }
-  function saveHistory() {
-    try { localStorage.setItem("ohmyoklch_history", JSON.stringify(history)); }
-    catch (_) {}
-  }
-  function addToHistory(hex) {
-    history = history.filter(function (h) { return h !== hex; });
-    history.unshift(hex);
-    if (history.length > MAX_HISTORY) history.length = MAX_HISTORY;
-    saveHistory();
-    renderHistoryDots();
-  }
-  function renderHistoryDots() {
-    var c = document.getElementById("history-dots");
-    if (!c) return;
-    c.innerHTML = "";
-    history.forEach(function (hex) {
-      var dot = document.createElement("span");
-      dot.className = "hist-dot";
-      dot.style.backgroundColor = hex;
-      dot.title = hex;
-      dot.addEventListener("click", function (e) {
-        e.stopPropagation();
-        var o = OKLCH.hexToOklch(hex);
-        setOKLCH(o.L, o.C, o.H);
-      });
-      c.appendChild(dot);
-    });
-  }
-
-  // ====================================================================
-  //  Palette management (bridge for I/O)
-  // ====================================================================
-
-  var paletteSelect = document.getElementById("palette-select");
-  function refreshPaletteList() {
-    api("list_palettes").then(function (json) {
-      var names = JSON.parse(json) || [];
-      paletteSelect.innerHTML = '<option value="">— 色板 —</option>';
-      names.forEach(function (n) {
-        var o = document.createElement("option");
-        o.value = n; o.textContent = n;
-        paletteSelect.appendChild(o);
-      });
-    });
-  }
-
-  document.getElementById("btn-save-palette").addEventListener("click", function (e) {
-    e.stopPropagation();
-    var name = prompt("色板名称：", "palette-" + new Date().toISOString().slice(0, 10));
-    if (!name) return;
-    var colors = history.map(function (h) { return [h, ""]; });
-    api("save_palette", name, JSON.stringify(colors)).then(function () {
-      refreshPaletteList(); paletteSelect.value = name;
-    });
-  });
-
-  document.getElementById("btn-load-palette").addEventListener("click", function (e) {
-    e.stopPropagation();
-    var name = paletteSelect.value;
-    if (!name) return;
-    api("load_palette", name).then(function (json) {
-      var colors = JSON.parse(json) || [];
-      if (colors.length > 0) {
-        var o = OKLCH.hexToOklch(colors[0][0]);
-        setOKLCH(o.L, o.C, o.H);
-        colors.forEach(function (p) { addToHistory(p[0]); });
-      }
-    });
-  });
-
-  document.getElementById("btn-delete-palette").addEventListener("click", function (e) {
-    e.stopPropagation();
-    var name = paletteSelect.value;
-    if (!name || !confirm("删除 \"" + name + "\"？")) return;
-    api("delete_palette", name).then(refreshPaletteList);
-  });
-
-  document.getElementById("btn-export-ase").addEventListener("click", function (e) {
-    e.stopPropagation();
-    var name = paletteSelect.value;
-    if (!name) return;
-    api("export_ase", name).then(function (path) {
-      if (path) alert("已导出：\n" + path + "\n\nCSP：色板面板 → 导入色板");
-    });
-  });
-
-  // ====================================================================
   //  Window controls (bridge)
   // ====================================================================
 
@@ -491,18 +467,10 @@
     });
   }
 
-  document.getElementById("btn-pick-top").addEventListener("click", function (e) {
-    e.stopPropagation();
-    startPick();
-  });
-
   // ====================================================================
   //  Init
   // ====================================================================
 
-  loadHistory();
-  renderHistoryDots();
-  refreshPaletteList();
   syncTopmostState();
   setOKLCH(state.L, state.C, state.H);
 

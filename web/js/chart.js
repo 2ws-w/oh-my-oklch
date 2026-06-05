@@ -56,7 +56,7 @@
       }
     }
 
-    var rgbs = OKLCH.batchOklchToRgb(triples);
+    var rgbs = OKLCH.batchPanelOklchToRgb(triples);
 
     // Draw into offscreen canvas at render size
     var off = document.createElement("canvas");
@@ -105,9 +105,9 @@
       cy = (1 - current.C / C_MAX_P3) * H;
     }
     ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2);
-    ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.strokeStyle = "rgba(248, 244, 251, 0.95)"; ctx.lineWidth = 1.5; ctx.stroke();
     ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2);
-    ctx.strokeStyle = "#000"; ctx.lineWidth = 1; ctx.stroke();
+    ctx.strokeStyle = "rgba(112, 98, 126, 0.82)"; ctx.lineWidth = 1; ctx.stroke();
   }
 
   // ---- smart redraw: only the changed chart ----

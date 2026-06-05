@@ -15,88 +15,67 @@
     <h1>oh-my-oklch</h1>
     <div class="window-actions">
       <button id="btn-toggle-topmost" title="切换置顶">📌</button>
-      <button id="btn-pick-top" title="屏幕取色">🎯</button>
       <button id="btn-min" title="最小化">─</button>
       <button id="btn-close" title="关闭">✕</button>
     </div>
   </div>
 
-  <!-- 4-cell chart grid -->
-  <div class="charts">
-    <!-- H-C slice (fixed L) -->
-    <div class="chart-cell" id="chart-hc">
-      <canvas></canvas>
-      <span class="chart-label">H ⇢ C</span>
-    </div>
-    <!-- H-L slice (fixed C) -->
-    <div class="chart-cell" id="chart-hl">
-      <canvas></canvas>
-      <span class="chart-label">H ⇢ L</span>
-    </div>
-    <!-- color swatch preview -->
-    <div class="swatch-cell" id="swatch">
-      <div class="swatch-preview"></div>
-      <span class="swatch-hex">#80A0C0</span>
-      <span class="gamut-warning">超出 sRGB</span>
-      <div class="format-tabs">
-        <button class="fmt-btn active" data-fmt="hex">HEX</button>
-        <button class="fmt-btn" data-fmt="rgb">RGB</button>
-        <button class="fmt-btn" data-fmt="oklch">OKLCH</button>
-      </div>
-    </div>
-    <!-- L-C slice (fixed H) -->
-    <div class="chart-cell" id="chart-lc">
-      <canvas></canvas>
-      <span class="chart-label">C ⇡ L ⇢</span>
-    </div>
-  </div>
-
   <!-- sliders -->
   <div class="controls">
-    <div class="slider-row slider-l">
-      <span class="slider-label">L</span>
+    <div class="slider-card slider-l">
+      <div class="slider-row">
+        <div class="slider-meta">
+          <span class="slider-title">Lightness</span>
+          <button id="btn-lock-l" class="slider-lock" title="锁定 Lightness">🔓</button>
+        </div>
+        <input class="slider-input" type="text" value="0.5">
+      </div>
       <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
-      <input class="slider-input" type="text" value="0.5">
     </div>
-    <div class="slider-row slider-c">
-      <span class="slider-label">C</span>
+    <div class="slider-card slider-c">
+      <div class="slider-row">
+        <div class="slider-meta">
+          <span class="slider-title">Chroma</span>
+          <button id="btn-lock-c" class="slider-lock" title="锁定 Chroma">🔓</button>
+        </div>
+        <input class="slider-input" type="text" value="0.15">
+      </div>
       <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
-      <input class="slider-input" type="text" value="0.15">
     </div>
-    <div class="slider-row slider-h">
-      <span class="slider-label">H</span>
+    <div class="slider-card slider-h">
+      <div class="slider-row">
+        <div class="slider-meta">
+          <span class="slider-title">Hue</span>
+          <button id="btn-lock-h" class="slider-lock" title="锁定 Hue">🔓</button>
+        </div>
+        <input class="slider-input" type="text" value="180">
+      </div>
       <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
-      <input class="slider-input" type="text" value="180">
     </div>
   </div>
 
-  <!-- color history dots -->
-  <div id="history-dots" class="history-dots"></div>
-
-  <!-- palette bar -->
-  <div class="palette-bar">
-    <button id="btn-save-palette" title="保存当前色板">💾 存色板</button>
-    <select id="palette-select" class="palette-select"></select>
-    <button id="btn-load-palette" title="载入选中色板">📂 载入</button>
-    <button id="btn-export-ase" title="导出 .ase 供 CSP 导入">📤 ASE</button>
-    <button id="btn-delete-palette" title="删除选中色板">🗑️</button>
+  <div class="current-panel" id="swatch">
+    <div class="current-preview"></div>
+    <div class="current-panel-main">
+      <div class="current-panel-head">
+        <span class="current-kicker">Current Color</span>
+        <span class="gamut-warning">超出 sRGB</span>
+      </div>
+      <span class="swatch-hex">oklch(0.92 0.05 320)</span>
+      <span class="swatch-subhex">#F3DCF7</span>
+    </div>
   </div>
 
   <!-- toolbar -->
   <div class="toolbar">
-    <button id="btn-pick">🎯 取色</button>
-    <button id="btn-copy">📋 复制</button>
-    <button id="btn-lock-l">🔓 L</button>
-    <button id="btn-lock-c">🔓 C</button>
-    <button id="btn-lock-h">🔓 H</button>
-    <button id="btn-harmony">🎨 配色</button>
+    <button id="btn-pick" class="btn-primary">🎯 取色</button>
+    <button id="btn-copy" class="btn-primary">📋 复制 OKLCH</button>
   </div>
 
 </div>
 
 <script src="js/color.js"></script>
 <script src="js/app.js"></script>
-<script src="js/chart.js"></script>
 <script src="js/harmony.js"></script>
 
 </body>

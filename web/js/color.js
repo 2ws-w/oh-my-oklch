@@ -100,6 +100,40 @@ var OKLCH = (function () {
     ];
   }
 
+  const GAMUT_EPSILON = 1e-6;
+  const GAMUT_MAP_STEPS = 12;
+
+  function clamp01(v) {
+    return Math.max(0, Math.min(1, v));
+  }
+
+  function isLinearInSrgbGamut(lin) {
+    return (
+      lin[0] >= -GAMUT_EPSILON && lin[0] <= 1 + GAMUT_EPSILON &&
+      lin[1] >= -GAMUT_EPSILON && lin[1] <= 1 + GAMUT_EPSILON &&
+      lin[2] >= -GAMUT_EPSILON && lin[2] <= 1 + GAMUT_EPSILON
+    );
+  }
+
+  function linearToDisplaySrgb(lin) {
+    return [
+      clamp01(srgbGamma(lin[0])),
+      clamp01(srgbGamma(lin[1])),
+      clamp01(srgbGamma(lin[2])),
+    ];
+  }
+
+  function softenPanelBlack(rgb, L) {
+    const floor = [0.14, 0.12, 0.16];
+    const lift = Math.max(0, (0.18 - L) / 0.18) * 0.32;
+    if (lift <= 0) return rgb;
+    return [
+      rgb[0] * (1 - lift) + floor[0] * lift,
+      rgb[1] * (1 - lift) + floor[1] * lift,
+      rgb[2] * (1 - lift) + floor[2] * lift,
+    ];
+  }
+
   // ---- oklch → linear sRGB ----
 
   function oklchToLinear(L, C, H) {
@@ -112,21 +146,48 @@ var OKLCH = (function () {
     return matMul3(M1_inv, lms);
   }
 
-  // ---- oklch → gamma-encoded sRGB (clamped [0,1]) ----
+  // ---- gamut mapping (reduce chroma until color fits sRGB) ----
+
+  function mapToSrgbGamut(L, C, H) {
+    const original = oklchToLinear(L, C, H);
+    if (isLinearInSrgbGamut(original)) {
+      return { C: C, lin: original };
+    }
+
+    let low = 0;
+    let high = C;
+    let bestC = 0;
+    let bestLin = oklchToLinear(L, 0, H);
+
+    for (let i = 0; i < GAMUT_MAP_STEPS; i++) {
+      const mid = (low + high) / 2;
+      const lin = oklchToLinear(L, mid, H);
+      if (isLinearInSrgbGamut(lin)) {
+        low = mid;
+        bestC = mid;
+        bestLin = lin;
+      } else {
+        high = mid;
+      }
+    }
+
+    return { C: bestC, lin: bestLin };
+  }
+
+  // ---- oklch → gamma-encoded sRGB (gamut-mapped to sRGB) ----
 
   function oklchToSrgb(L, C, H) {
-    const lin = oklchToLinear(L, C, H);
-    return [srgbGamma(lin[0]), srgbGamma(lin[1]), srgbGamma(lin[2])];
+    const mapped = mapToSrgbGamut(L, C, H);
+    return linearToDisplaySrgb(mapped.lin);
   }
 
   // ---- oklch → hex ----
 
   function oklchToHex(L, C, H) {
     const srgb = oklchToSrgb(L, C, H);
-    const clamp = function (v) { return Math.max(0, Math.min(1, v)); };
-    const r = Math.round(clamp(srgb[0]) * 255);
-    const g = Math.round(clamp(srgb[1]) * 255);
-    const b = Math.round(clamp(srgb[2]) * 255);
+    const r = Math.round(srgb[0] * 255);
+    const g = Math.round(srgb[1] * 255);
+    const b = Math.round(srgb[2] * 255);
     return "#" +
       r.toString(16).toUpperCase().padStart(2, "0") +
       g.toString(16).toUpperCase().padStart(2, "0") +
@@ -176,12 +237,19 @@ var OKLCH = (function () {
     const result = new Array(triples.length);
     for (let i = 0; i < triples.length; i++) {
       const t = triples[i];
-      const lin = oklchToLinear(t[0], t[1], t[2]);
-      result[i] = [
-        Math.max(0, Math.min(1, srgbGamma(lin[0]))),
-        Math.max(0, Math.min(1, srgbGamma(lin[1]))),
-        Math.max(0, Math.min(1, srgbGamma(lin[2]))),
-      ];
+      const mapped = mapToSrgbGamut(t[0], t[1], t[2]);
+      result[i] = linearToDisplaySrgb(mapped.lin);
+    }
+    return result;
+  }
+
+  function batchPanelOklchToRgb(triples) {
+    const result = new Array(triples.length);
+    for (let i = 0; i < triples.length; i++) {
+      const t = triples[i];
+      const mapped = mapToSrgbGamut(t[0], t[1], t[2]);
+      const rgb = linearToDisplaySrgb(mapped.lin);
+      result[i] = softenPanelBlack(rgb, t[0]);
     }
     return result;
   }
@@ -196,5 +264,6 @@ var OKLCH = (function () {
     hexToOklch: hexToOklch,
     gamutCheck: gamutCheck,
     batchOklchToRgb: batchOklchToRgb,
+    batchPanelOklchToRgb: batchPanelOklchToRgb,
   };
 })();

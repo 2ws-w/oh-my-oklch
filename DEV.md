@@ -2,136 +2,311 @@
 
 ## 项目概述
 
-OKLCH 颜色取色器，浮在绘画软件（CSP/PS/SAI）上方，用于二次元绘画选色。
+`oh-my-oklch` 是一个面向桌面绘画软件场景的轻量悬浮取色器，当前定位已经收敛为：
 
-- 窗口：pywebview（Edge WebView2），无边框、始终置顶、可拖拽
-- 后端：Python（仅处理系统级操作：剪贴板、文件 I/O、屏幕取色）
-- 前端：HTML/CSS/JS（所有颜色计算在浏览器端完成，不走 Python）
+- 只服务 `OKLCH` 工作流，不再把 `RGB / HEX / 历史 / 色板` 作为主界面核心
+- 主界面以 `3 个滑块 + 当前颜色结果区 + 取色 / 复制` 为主
+- 运行形态是窄竖版、无边框、可拖拽的小窗，方便悬浮在 `CSP / Photoshop / SAI` 上方
+
+当前技术栈：
+
+- 窗口容器：`pywebview`（Windows 下实际走 WinForms / WebView2）
+- 后端：`Python`
+- 前端：`HTML / CSS / 原生 JavaScript`
+- 屏幕取色：`tkinter + Pillow` 常驻 helper 子进程
+
+核心设计原则：
+
+- 色彩数学全部放在前端 `JS` 执行，避免频繁 bridge 往返
+- Python 只负责浏览器做不到的系统能力：窗口控制、剪贴板、屏幕取色、色板文件
+- 主界面视觉优先强调“小而专注”，避免铺满屏幕的图表和冗余信息
 
 ---
 
-## 目录结构
+## 当前目录结构
 
-```
+```text
 oh-my-oklch/
-├── app.py                # 入口：创建 pywebview 窗口
-├── bridge.py             # Python ↔ JS API（15 个方法）
-├── colorMath.py          # 旧 pixnex 遗留的纯 NumPy 色算（当前未使用）
-├── screengrab.py         # 屏幕取色器（纯 Win32 GDI，有问题！）
-├── requirements.txt      # numpy, pywebview, pyperclip
+├── app.py                # 入口，创建 pywebview 窗口，当前是竖版尺寸
+├── bridge.py             # Python ↔ JS bridge，承接窗口控制/取色/剪贴板/色板
+├── colorMath.py          # 旧 Python 色算模块，当前主界面不依赖
+├── screengrab.py         # 屏幕取色器，当前为 tkinter + Pillow helper 子进程方案
+├── requirements.txt      # numpy / pywebview / pyperclip / Pillow
 └── web/
-    ├── index.html        # 主布局
-    ├── css/style.css     # 浅色主题
+    ├── index.html        # 主界面结构，已收敛为 OKLCH-only
+    ├── css/style.css     # 竖版轻量面板样式
     └── js/
-        ├── color.js      # ★ 核心：纯 JS 的 OKLCH ↔ sRGB 全套色算
-        ├── app.js        # ★ 主逻辑：状态管理、滑块、格式、色板
-        ├── chart.js      # ★ 3 切片 Canvas 图 + 拖拽取色
-        └── harmony.js    # 配色方案（互补/三角/邻近）
+        ├── color.js      # 核心色算：OKLCH ↔ sRGB、gamut 判断、gamut mapping
+        ├── app.js        # 主逻辑：状态管理、滑块交互、渐变渲染、取色/复制
+        ├── chart.js      # 旧图表模块，仍在仓库中，但已不是当前主界面核心
+        └── harmony.js    # 旧配色模块，仍被引入，但当前页面无实际入口
 ```
 
 ---
 
-## 架构：JS/Python 分工
+## 架构分工
 
-```
-┌── JS 端（浏览器）──────────────┐    ┌── Python 端 ────────────┐
-│                                │    │                         │
-│  color.js                     │    │  bridge.py              │
-│  ├─ OKLCH.oklchToHex(L,C,H)   │    │  ├─ copy_to_clipboard() │
-│  ├─ OKLCH.hexToOklch(hex)     │    │  ├─ close_window()     │
-│  ├─ OKLCH.gamutCheck(L,C,H)   │    │  ├─ minimize_window()  │
-│  ├─ OKLCH.batchOklchToRgb()   │    │  ├─ list_palettes()    │
-│  └─ 全部在浏览器主线程同步执行   │    │  ├─ save_palette()     │
-│     零 bridge 调用 = 零延迟     │    │  ├─ load_palette()     │
-│                                │    │  ├─ export_ase()       │
-│  app.js                       │    │  ├─ start_screen_pick()│
-│  ├─ 状态管理 (L/C/H/hex)       │    │  └─ get_pending_pick() │
-│  ├─ 滑块交互 + 渐变条渲染       │    │                         │
-│  ├─ 格式切换 (HEX/RGB/OKLCH)   │    │  screengrab.py         │
-│  ├─ 颜色历史 (localStorage)    │    │  └─ pick_screen_color() │
-│  └─ 色板管理 UI                │    │     (Win32 GDI 取色)    │
-│                                │    │                         │
-│  chart.js                     │    │                         │
-│  ├─ 3 切片图渲染 (80×80→放大)  │    │                         │
-│  ├─ sRGB 色域边界线             │    │                         │
-│  └─ 拖拽取色 (mousedown→move)  │    │                         │
-│                                │    │                         │
-│  harmony.js                   │    │                         │
-│  └─ 配色方案色块生成            │    │                         │
-└────────────────────────────────┘    └─────────────────────────┘
+```text
+┌── JS（前端）────────────────────────────┐
+│ color.js                               │
+│ ├─ OKLCH → sRGB / HEX                  │
+│ ├─ HEX → OKLCH                         │
+│ ├─ gamutCheck()                        │
+│ ├─ mapToSrgbGamut()                    │
+│ └─ batchPanelOklchToRgb()              │
+│                                         │
+│ app.js                                  │
+│ ├─ 状态管理：L / C / H / hex / gamut    │
+│ ├─ 3 个滑块输入、滚轮、拖拽、锁定       │
+│ ├─ 滑块渐变绘制与超界留白               │
+│ ├─ 白色边界吸附                         │
+│ ├─ 当前颜色面板刷新                     │
+│ └─ 触发 bridge：复制 / 取色 / 窗口控制   │
+└─────────────────────────────────────────┘
+
+┌── Python（系统层）─────────────────────┐
+│ app.py                                 │
+│ └─ 创建 pywebview 窗口                  │
+│                                         │
+│ bridge.py                               │
+│ ├─ copy_to_clipboard()                 │
+│ ├─ start_screen_pick()                 │
+│ ├─ get_pending_pick()                  │
+│ ├─ toggle_on_top() / get_on_top()      │
+│ ├─ minimize_window() / close_window()  │
+│ └─ 色板存取与 .ase 导出                 │
+│                                         │
+│ screengrab.py                           │
+│ └─ 常驻 helper 子进程执行屏幕取色        │
+└─────────────────────────────────────────┘
 ```
 
-**关键设计决策：** 色算全在 JS 端。Python 只做浏览器做不到的事（剪贴板、文件读写、Win32 取色）。这意味着滑块拖动、图表渲染、格式切换都是毫秒级——没有进程间通信延迟。
+关键结论：
+
+- 高频交互都在前端本地完成，滑块拖动不会受 Python 调用影响
+- Python 仍然保留色板相关接口，但当前主界面已经不再暴露这些能力
+- `chart.js` / `harmony.js` 目前属于遗留模块，可后续再决定是否清理
 
 ---
 
-## 各模块详解
+## 主界面现状
 
-### color.js — 纯 JS 色算引擎
+当前 `web/index.html` 的结构已经从早期“图表 + 色板 + 配色”收敛为以下三段：
 
-暴露全局对象 `OKLCH`，包含：
+1. 顶部标题栏
+   - 置顶切换
+   - 最小化
+   - 关闭
+2. 中部 3 张滑块卡片
+   - `Lightness / Chroma / Hue`
+   - 每张卡片包含标题、锁定按钮、输入框、渐变滑块
+3. 下方结果区与工具栏
+   - 当前颜色预览
+   - `oklch(...)` 文本
+   - `#HEX`
+   - `取色`
+   - `复制 OKLCH`
 
-| 方法 | 参数 | 返回 |
-|------|------|------|
-| `oklchToHex(L, C, H)` | `0≤L≤1, 0≤C≤0.47, 0≤H≤360` | `"#RRGGBB"` |
-| `oklchToSrgb(L, C, H)` | 同上 | `[r, g, b]` gamma-encoded |
-| `hexToOklch(hex)` | `"#RRGGBB"` | `{L, C, H}` |
-| `gamutCheck(L, C, H)` | 同上 | `"srgb"` / `"p3"` / `"out"` |
-| `batchOklchToRgb(triples)` | `[[L,C,H], ...]` | `[[r,g,b], ...]` clamped |
+这套布局是为桌面悬浮场景服务的，不再追求完整编辑器面板，而是追求快速、稳定、少占屏幕。
 
-内部流程：sRGB → gamma decode → LMS(M1) → cbrt → OKLab(M2) → LCH
+---
 
-矩阵来自标准 Oklab 规范，与 colorMath.py 完全一致。
+## app.py
 
-### app.js — 主逻辑
+`app.py` 只做一件事：创建主窗口并挂载 `Bridge`。
 
-**状态对象：**
+当前窗口参数：
+
+- 宽高：`360 x 660`
+- 最小尺寸：`320 x 520`
+- `frameless=True`
+- `on_top=True`
+- `easy_drag=True`
+
+这说明当前产品已经明确转向窄竖版悬浮窗，而不是横向面板。
+
+---
+
+## color.js
+
+`color.js` 是当前最关键的数学核心，负责所有主界面颜色结果。
+
+当前对外重点能力：
+
+- `oklchToHex(L, C, H)`
+- `hexToOklch(hex)`
+- `gamutCheck(L, C, H)`
+- `mapToSrgbGamut(L, C, H)`
+- `batchPanelOklchToRgb(triples)`
+
+和早期版本相比，当前最重要的变化是：
+
+- 不再简单把超界结果直接 clamp 后显示
+- 当前会先通过 `mapToSrgbGamut()` 回退 `C`，把颜色映射回 `sRGB` 可显示边界
+- 滑块渐变和结果面板都基于这个策略输出，因此整体更稳定，不会像早期那样过度艳、过度黑
+
+`gamutCheck()` 仍会返回：
+
+- `srgb`
+- `p3`
+- `out`
+
+这个结果用于主界面提示和滑块超界区域留白。
+
+---
+
+## app.js
+
+`app.js` 是当前主界面的交互中枢。
+
+### 状态模型
+
 ```js
-state = { L: 0.63, C: 0.17, H: 280, hex: "#...", gamut: "srgb",
-          lockL: false, lockC: false, lockH: false }
+state = {
+  L: 0.92,
+  C: 0.05,
+  H: 320,
+  hex: "#F3DCF7",
+  gamut: "srgb",
+  lockL: false,
+  lockC: false,
+  lockH: false,
+}
 ```
 
-**核心函数：**
-- `setOKLCH(L, C, H)` — 更新状态（锁定维度不更新），刷新全部 UI
-- `refreshUI()` — 更新色样 + 滑块 + 锁定按钮 + 渐变条 + 格式显示
-- `renderSliderGradients()` — 用 `OKLCH.batchOklchToRgb` 绘制每个滑块下方的渐变条
-- `addToHistory(hex)` — 写入 localStorage，渲染历史色点
+### 当前参数
 
-**bridge 调用（仅有这 5 处）：**
-- `copy_to_clipboard` — 复制按钮
-- `start_screen_pick` / `get_pending_pick` — 取色按钮
-- `list_palettes` / `save_palette` / `load_palette` / `delete_palette` / `export_ase` — 色板管理
-- `close_window` — 关闭按钮
-- `minimize_window` — 最小化按钮
+```js
+RANGES = { L: [0, 1], C: [0, 0.47], H: [0, 360] }
+STEPS = { L: 0.001, C: 0.001, H: 0.1 }
+PRECISIONS = { L: 3, C: 3, H: 1 }
+SLIDER_SAMPLES = 160
+```
 
-### chart.js — 3 切片图
+说明：
 
-三个 Canvas，每个对应一个固定维度的 2D 截面：
+- `L / C` 已支持千分位精度
+- `H` 使用 `0.1` 步长
+- 滑块渐变渲染采样数为 `160`
 
-| chart | X 轴 | Y 轴 | 固定维度 |
-|-------|------|------|---------|
-| HC | Hue 0→360 | Chroma 0.47→0 | **L 固定** |
-| HL | Hue 0→360 | Lightness 1→0 | **C 固定** |
-| LC | Lightness 0→1 | Chroma 0.47→0 | **H 固定** |
+### 主要职责
 
-**渲染流程：**
-1. 以 80×80 分辨率计算 L/C/H 三元组
-2. `OKLCH.batchOklchToRgb()` 批量转 RGB
-3. 写入离屏 Canvas → `drawImage` 放大到显示尺寸（nearest-neighbour）
-4. 画十字准星 + sRGB 色域边界虚线
+- `setOKLCH()`：写入状态并统一刷新 UI
+- `updateSwatch()`：刷新当前颜色区，并同步滑块 thumb 当前色
+- `updateSliderUI()`：同步输入框值与 thumb 位置
+- `renderSliderGradient()`：绘制每一轴的渐变条
+- `updateSliderSnapPoints()`：根据 `srgb` 边界生成吸附点
+- `getSnappedAxisValue()`：拖动时对白色边界做轻吸附
+- `startPick()`：触发 Python 屏幕取色并轮询结果
 
-**拖拽取色：** `mousedown` → 全局 `mousemove` 持续调用 `setOKLCH` → `mouseup` 停止。
+### 当前交互特性
 
-### screengrab.py — 屏幕取色器（有问题！）
+- 输入框支持直接输入表达式
+- 输入框支持鼠标滚轮调值
+- `Shift` 微调，`Ctrl / Meta` 粗调
+- 滑块超出 `sRGB` 的区段直接留白
+- 接近 `sRGB` 白色边界时有轻吸附
+- 3 个滑块 thumb 中心显示当前颜色，而不是固定灰色
+- `超出 sRGB` 提示已改成绝对定位浮层，不再挤占正文布局
 
-**当前实现：** 纯 Win32 API
-1. `_capture_screen()` — GDI `BitBlt` 截取全屏到内存位图
-2. 注册窗口类 → 创建全屏 `WS_EX_LAYERED` 窗口（30/255 透明度）
-3. `WM_MOUSEMOVE` → 触发重绘放大镜
-4. `WM_PAINT` → `StretchBlt` 绘制 8× 放大镜 + 十字准星 + 信息栏
-5. `WM_LBUTTONDOWN` → `GetPixel` 取样 → 返回 hex
+---
 
-**已知问题：** 在 pywebview 的后台线程中运行 Win32 消息循环时，取色器窗口不响应或崩溃。
+## bridge.py
+
+`bridge.py` 当前负责三类事情：
+
+### 1. 窗口控制
+
+- `toggle_on_top()`
+- `get_on_top()`
+- `minimize_window()`
+- `close_window()`
+
+这里已经绕开了单纯依赖 `pywebview` 的 `on_top` setter，改成：
+
+- 同步 `native.TopMost`
+- 调用 `SetWindowPos`
+- 手动维护 `_on_top_state`
+
+这么做是因为 Windows 下反复切换置顶时，原始链路曾出现卡死问题。
+
+### 2. 屏幕取色
+
+- `start_screen_pick()`
+- `get_pending_pick()`
+
+当前流程：
+
+1. 隐藏主窗口
+2. 后台线程调用 `pick_screen_color()`
+3. 前端轮询 `get_pending_pick()`
+4. 成功后恢复主窗口，并把 hex 回传前端
+
+`set_window()` 里还会预热屏幕取色 helper，降低首次启动等待。
+
+### 3. 遗留色板能力
+
+虽然当前主界面已经不再强调色板，但 bridge 仍保留：
+
+- `list_palettes()`
+- `save_palette()`
+- `load_palette()`
+- `delete_palette()`
+- `export_ase()`
+
+这些接口暂时不影响现有主界面，可视为保留能力。
+
+---
+
+## screengrab.py
+
+`screengrab.py` 的实现已经不是早期文档里的“纯 Win32 GDI 窗口消息循环”。
+
+当前真实方案是：
+
+- 启动一个常驻 Python helper 子进程
+- helper 内部使用 `tkinter + Pillow`
+- 用 `ImageGrab.grab(all_screens=True)` 获取全屏截图
+- 用独立顶层窗口绘制放大镜与信息面板
+- 通过标准输出把结果回传主进程
+
+### 当前重点能力
+
+- DPI aware，降低缩放导致的坐标偏移
+- 兼容多显示器虚拟桌面坐标
+- 放大镜使用像素格，而不是单纯十字线
+- 下方信息面板支持：
+  - `HEX`
+  - `RGB`
+  - `HSV`
+  - `OKLCH`
+- 键盘交互：
+  - `Shift` 切换显示格式
+  - `C` 复制当前颜色
+
+### 当前链路
+
+1. 主进程预热 helper
+2. 用户点击“取色”
+3. 主窗口隐藏
+4. helper 接管屏幕交互
+5. 用户点击采样
+6. 返回 `#RRGGBB`
+7. 前端转回 `OKLCH` 并刷新主界面
+
+---
+
+## chart.js 与 harmony.js
+
+这两个文件当前都还在仓库中，但已经不是主界面主路径：
+
+- `chart.js`：旧 3 切片色彩图模块，当前页面结构已不再使用
+- `harmony.js`：旧配色模块，代码里有空节点保护，因此当前不会报错
+
+后续如果继续做产品收敛，可以考虑：
+
+- 删除未使用 UI
+- 或保留文件但明确标记为实验/备用模块
 
 ---
 
@@ -144,50 +319,65 @@ cd D:\Creative\colorSelectorOKLCH
 
 ---
 
-## 调试屏幕取色器
+## 调试建议
 
-取色器是整个项目中最难调试的部分，因为它涉及线程 + Win32 API。
+### 调试主界面
 
-**方案 A：直接调试 screengrab.py**
+重点关注：
+
+- `web/js/app.js`
+- `web/js/color.js`
+- `web/css/style.css`
+- `web/index.html`
+
+这四个文件决定当前大部分产品体验。
+
+### 调试屏幕取色
+
+可以直接单独调用：
 
 ```powershell
-# 单独测试取色器（不经过 pywebview）
 .\oh-my-oklch\.venv\Scripts\python.exe -c "
-import sys; sys.path.insert(0,'oh-my-oklch')
+import sys; sys.path.insert(0, 'oh-my-oklch')
 from screengrab import pick_screen_color
 print(pick_screen_color())
 "
 ```
 
-如果能正常弹出取色器并返回颜色 → 问题在 pywebview 线程交互
-如果报错/卡死 → 问题在 Win32 API 本身
+如果单独运行正常，但嵌回主程序异常，优先检查：
 
-**方案 B：简化取色（无放大镜）**
-
-如果方案 A 不通，可以替换为最简单的取色：隐藏窗口 → 等用户点击 → 取像素 → 恢复窗口。无放大镜，但稳定。
-
-**方案 C：用外部工具取色**
-
-在 bridge.py 的 `start_screen_pick` 中，改为调用系统取色器或第三方工具。
+- 主窗口隐藏/恢复时机
+- helper 预热状态
+- 多显示器和 DPI 映射
+- `get_pending_pick()` 轮询链路
 
 ---
 
 ## 色板文件位置
 
-色板以 JSON 格式保存在：
-```
+色板仍然保存在：
+
+```text
 %APPDATA%\oh-my-oklch\palettes\<name>.json
 ```
-导出 .ase 文件保存在同一目录。
+
+`.ase` 导出文件也在同一目录。
+
+这部分目前属于保留能力，不是当前主界面重点。
 
 ---
 
 ## 依赖
 
-```
-numpy         # colorMath.py 需要（当前未使用，但保留供未来扩展）
-pywebview     # 窗口容器
+```text
+numpy         # 旧 Python 色算和矩阵工具
+pywebview     # 桌面窗口容器
 pyperclip     # 剪贴板
+Pillow        # 屏幕抓取与取色 helper
 ```
 
-无 Pillow、无 tkinter、无 pyautogui——Python 端仅有上述 3 个依赖。
+说明：
+
+- 当前实际依赖已经包含 `Pillow`
+- 屏幕取色会使用系统自带的 `tkinter`
+- 文档中不应再描述为“无 Pillow、无 tkinter”

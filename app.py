@@ -29,9 +29,9 @@ def main():
     window = webview.create_window(
         title="oh-my-oklch",
         url=html_path,
-        width=460,
-        height=560,
-        min_size=(400, 420),
+        width=360,
+        height=660,
+        min_size=(320, 520),
         frameless=True,
         on_top=True,
         easy_drag=True,
