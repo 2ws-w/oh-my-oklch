@@ -105,60 +105,177 @@
     </div>
   </div>
 
-  <div class="panel-grid">
-    <!-- ── sliders  ──────────────────────────────────────────────── -->
-    <div class="slider-card slider-l" data-short="L">
-      <div class="slider-row">
-        <div class="slider-meta">
-          <span class="slider-title"><strong>Lightness（明度）</strong></span>
-          <button id="btn-lock-l" class="slider-lock" title="锁定 Lightness">
-            <img class="icon" src="icons/unlock.svg" alt="锁定" />
-          </button>
+  <div class="panel-stage">
+    <section class="panel-view view-minimal" data-view="minimal" aria-hidden="true">
+      <div class="panel-grid">
+        <div class="slider-card slider-l" data-axis="L" data-short="L">
+          <div class="slider-row">
+            <div class="slider-meta">
+              <span class="slider-title"><strong>Lightness（明度）</strong></span>
+              <button class="slider-lock" data-axis="L" title="锁定 Lightness">
+                <img class="icon" src="icons/unlock.svg" alt="锁定" />
+              </button>
+            </div>
+            <input class="slider-input" type="text" value="0.5" />
+          </div>
+          <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
         </div>
-        <input class="slider-input" type="text" value="0.5" />
-      </div>
-      <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
-    </div>
 
-    <div class="slider-card slider-c" data-short="C">
-      <div class="slider-row">
-        <div class="slider-meta">
-          <span class="slider-title"><strong>Chroma（彩度）</strong></span>
-          <button id="btn-lock-c" class="slider-lock" title="锁定 Chroma">
-            <img class="icon" src="icons/unlock.svg" alt="锁定" />
-          </button>
+        <div class="slider-card slider-c" data-axis="C" data-short="C">
+          <div class="slider-row">
+            <div class="slider-meta">
+              <span class="slider-title"><strong>Chroma（彩度）</strong></span>
+              <button class="slider-lock" data-axis="C" title="锁定 Chroma">
+                <img class="icon" src="icons/unlock.svg" alt="锁定" />
+              </button>
+            </div>
+            <input class="slider-input" type="text" value="0.15" />
+          </div>
+          <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
         </div>
-        <input class="slider-input" type="text" value="0.15" />
-      </div>
-      <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
-    </div>
 
-    <div class="slider-card slider-h" data-short="H">
-      <div class="slider-row">
-        <div class="slider-meta">
-          <span class="slider-title"><strong>Hue（色相）</strong></span>
-          <button id="btn-lock-h" class="slider-lock" title="锁定 Hue">
-            <img class="icon" src="icons/unlock.svg" alt="锁定" />
-          </button>
+        <div class="slider-card slider-h" data-axis="H" data-short="H">
+          <div class="slider-row">
+            <div class="slider-meta">
+              <span class="slider-title"><strong>Hue（色相）</strong></span>
+              <button class="slider-lock" data-axis="H" title="锁定 Hue">
+                <img class="icon" src="icons/unlock.svg" alt="锁定" />
+              </button>
+            </div>
+            <input class="slider-input" type="text" value="180" />
+          </div>
+          <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
         </div>
-        <input class="slider-input" type="text" value="180" />
-      </div>
-      <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
-    </div>
 
-    <!-- ── current color readout ─────────────────────────────────── -->
-    <div class="current-panel" id="swatch">
-      <div class="current-preview"></div>
-      <div class="current-panel-main">
-        <div class="swatch-summary-row">
-          <span class="swatch-hex">oklch(0.92 0.05 320)</span>
-          <span class="gamut-warning">超出 sRGB</span>
+        <div class="current-panel swatch-card">
+          <div class="current-preview"></div>
+          <div class="current-panel-main">
+            <div class="swatch-summary-row">
+              <span class="swatch-format">oklch</span>
+              <span class="gamut-warning">超出 sRGB</span>
+            </div>
+            <span class="swatch-oklch-value">0.92, 0.05, 320</span>
+            <span class="swatch-subhex">#F3DCF7</span>
+            <span class="swatch-meta swatch-hsv">HSV 290 11% 97%</span>
+            <span class="swatch-meta swatch-hsl">HSL 290 11% 97%</span>
+          </div>
         </div>
-        <span class="swatch-subhex">#F3DCF7</span>
-        <span class="swatch-meta swatch-hsv">HSV 290 11% 97%</span>
-        <span class="swatch-meta swatch-hsl">HSL 290 11% 97%</span>
       </div>
-    </div>
+    </section>
+
+    <section class="panel-view view-bridge" data-view="bridge" aria-hidden="true">
+      <div class="panel-grid">
+        <div class="slider-card slider-l" data-axis="L" data-short="L">
+          <div class="slider-row">
+            <div class="slider-meta">
+              <span class="slider-title"><strong>Lightness（明度）</strong></span>
+              <button class="slider-lock" data-axis="L" title="锁定 Lightness">
+                <img class="icon" src="icons/unlock.svg" alt="锁定" />
+              </button>
+            </div>
+            <input class="slider-input" type="text" value="0.5" />
+          </div>
+          <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
+        </div>
+
+        <div class="slider-card slider-c" data-axis="C" data-short="C">
+          <div class="slider-row">
+            <div class="slider-meta">
+              <span class="slider-title"><strong>Chroma（彩度）</strong></span>
+              <button class="slider-lock" data-axis="C" title="锁定 Chroma">
+                <img class="icon" src="icons/unlock.svg" alt="锁定" />
+              </button>
+            </div>
+            <input class="slider-input" type="text" value="0.15" />
+          </div>
+          <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
+        </div>
+
+        <div class="slider-card slider-h" data-axis="H" data-short="H">
+          <div class="slider-row">
+            <div class="slider-meta">
+              <span class="slider-title"><strong>Hue（色相）</strong></span>
+              <button class="slider-lock" data-axis="H" title="锁定 Hue">
+                <img class="icon" src="icons/unlock.svg" alt="锁定" />
+              </button>
+            </div>
+            <input class="slider-input" type="text" value="180" />
+          </div>
+          <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
+        </div>
+
+        <div class="current-panel swatch-card">
+          <div class="current-preview"></div>
+          <div class="current-panel-main">
+            <div class="swatch-summary-row">
+              <span class="swatch-format">oklch</span>
+              <span class="gamut-warning">超出 sRGB</span>
+            </div>
+            <span class="swatch-oklch-value">0.92, 0.05, 320</span>
+            <span class="swatch-subhex">#F3DCF7</span>
+            <span class="swatch-meta swatch-hsv">HSV 290 11% 97%</span>
+            <span class="swatch-meta swatch-hsl">HSL 290 11% 97%</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel-view view-regular is-active" data-view="regular" aria-hidden="false">
+      <div class="panel-grid">
+        <div class="slider-card slider-l" data-axis="L" data-short="L">
+          <div class="slider-row">
+            <div class="slider-meta">
+              <span class="slider-title"><strong>Lightness（明度）</strong></span>
+              <button class="slider-lock" data-axis="L" title="锁定 Lightness">
+                <img class="icon" src="icons/unlock.svg" alt="锁定" />
+              </button>
+            </div>
+            <input class="slider-input" type="text" value="0.5" />
+          </div>
+          <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
+        </div>
+
+        <div class="slider-card slider-c" data-axis="C" data-short="C">
+          <div class="slider-row">
+            <div class="slider-meta">
+              <span class="slider-title"><strong>Chroma（彩度）</strong></span>
+              <button class="slider-lock" data-axis="C" title="锁定 Chroma">
+                <img class="icon" src="icons/unlock.svg" alt="锁定" />
+              </button>
+            </div>
+            <input class="slider-input" type="text" value="0.15" />
+          </div>
+          <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
+        </div>
+
+        <div class="slider-card slider-h" data-axis="H" data-short="H">
+          <div class="slider-row">
+            <div class="slider-meta">
+              <span class="slider-title"><strong>Hue（色相）</strong></span>
+              <button class="slider-lock" data-axis="H" title="锁定 Hue">
+                <img class="icon" src="icons/unlock.svg" alt="锁定" />
+              </button>
+            </div>
+            <input class="slider-input" type="text" value="180" />
+          </div>
+          <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
+        </div>
+
+        <div class="current-panel swatch-card">
+          <div class="current-preview"></div>
+          <div class="current-panel-main">
+            <div class="swatch-summary-row">
+              <span class="swatch-format">oklch</span>
+              <span class="gamut-warning">超出 sRGB</span>
+            </div>
+            <span class="swatch-oklch-value">0.92, 0.05, 320</span>
+            <span class="swatch-subhex">#F3DCF7</span>
+            <span class="swatch-meta swatch-hsv">HSV 290 11% 97%</span>
+            <span class="swatch-meta swatch-hsl">HSL 290 11% 97%</span>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 
   <!-- ── toolbar ───────────────────────────────────────────────── -->

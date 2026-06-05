@@ -6,12 +6,25 @@
  */
 (() => {
     "use strict";
-    const LAYOUT_MODES = ["layout-full", "layout-compact", "layout-minimal"];
+    const LAYOUT_MODES = ["layout-full", "layout-compact", "layout-bridge", "layout-minimal"];
+    const VIEW_KEYS = ["minimal", "bridge", "regular"];
     const LAYOUT_FIT_SLOP = {
         "layout-full": 24,
         "layout-compact": 64,
+        "layout-bridge": 32,
         "layout-minimal": 0,
     };
+    const LAYOUT_SAFE_RESERVE = {
+        "layout-full": 0,
+        "layout-compact": 6,
+        "layout-bridge": 14,
+        "layout-minimal": 0,
+    };
+    const MINIMAL_BASE_HEIGHT = 240;
+    const BRIDGE_ENTRY_HEIGHT = 312;
+    const COMPACT_ENTRY_HEIGHT = 460;
+    const FULL_ENTRY_HEIGHT = 580;
+    const FULL_READY_HEIGHT = 760;
     const AXES = ["L", "C", "H"];
     const RANGES = { L: [0, 1], C: [0, 0.47], H: [0, 360] };
     const STEPS = { L: 0.001, C: 0.001, H: 0.01 };
@@ -57,15 +70,12 @@
     function query(selector, parent = document) {
         return parent.querySelector(selector);
     }
-    function getSliderCard(axis) {
-        return query(`.slider-${axis.toLowerCase()}`);
+    function queryAll(selector, parent = document) {
+        return Array.from(parent.querySelectorAll(selector));
     }
-    const currentPreview = query(".current-preview");
-    const swatchHex = query(".swatch-hex");
-    const swatchSubhex = query(".swatch-subhex");
-    const swatchHsv = query(".swatch-hsv");
-    const swatchHsl = query(".swatch-hsl");
-    const gamutWarn = query(".gamut-warning");
+    function getSliderCards(axis) {
+        return queryAll(`.slider-card[data-axis="${axis}"]`);
+    }
     const topmostButton = document.getElementById("btn-toggle-topmost");
     const copyButton = document.getElementById("btn-copy");
     const copyLabel = copyButton?.querySelector(".btn-label") ?? null;
@@ -75,8 +85,19 @@
     const minButton = document.getElementById("btn-min");
     const resizeHandle = document.getElementById("window-resize-handle");
     const appRoot = document.getElementById("app");
+    const panelStage = query(".panel-stage");
+    const panelViews = queryAll(".panel-view");
+    let activeViewKey = "regular";
+    let panelViewLeaveTimer = null;
+    let panelViewEnterFrame = null;
     function roundToStep(value, step) {
         return Math.round(value / step) * step;
+    }
+    function clamp01(value) {
+        return Math.max(0, Math.min(1, value));
+    }
+    function lerp(start, end, progress) {
+        return start + (end - start) * progress;
     }
     function clampAxisValue(axis, value) {
         const range = RANGES[axis];
@@ -110,10 +131,191 @@
     function isMinimalLayout() {
         return getLayoutMode() === "layout-minimal";
     }
+    function getViewKeyForMode(mode) {
+        if (mode === "layout-minimal") {
+            return "minimal";
+        }
+        if (mode === "layout-bridge") {
+            return "bridge";
+        }
+        return "regular";
+    }
+    function setActiveView(view, options) {
+        const instant = Boolean(options?.instant) ||
+            document.body.classList.contains("measuring-layout");
+        const nextView = panelViews.find((node) => node.dataset.view === view);
+        const previousView = panelViews.find((node) => node.dataset.view === activeViewKey);
+        if (!nextView || view === activeViewKey) {
+            panelViews.forEach((node) => {
+                const isActive = node.dataset.view === activeViewKey;
+                node.classList.toggle("is-active", isActive);
+                node.classList.remove("is-leaving");
+                node.setAttribute("aria-hidden", String(!isActive));
+            });
+            return;
+        }
+        if (panelViewLeaveTimer !== null) {
+            window.clearTimeout(panelViewLeaveTimer);
+            panelViewLeaveTimer = null;
+        }
+        if (panelViewEnterFrame !== null) {
+            window.cancelAnimationFrame(panelViewEnterFrame);
+            panelViewEnterFrame = null;
+        }
+        if (instant) {
+            activeViewKey = view;
+            panelViews.forEach((node) => {
+                const isActive = node.dataset.view === activeViewKey;
+                node.classList.toggle("is-active", isActive);
+                node.classList.remove("is-entering");
+                node.classList.remove("is-leaving");
+                node.setAttribute("aria-hidden", String(!isActive));
+            });
+            return;
+        }
+        if (previousView) {
+            previousView.classList.remove("is-active");
+            previousView.classList.remove("is-entering");
+            previousView.classList.add("is-leaving");
+            previousView.setAttribute("aria-hidden", "true");
+        }
+        nextView.classList.remove("is-active");
+        nextView.classList.remove("is-leaving");
+        nextView.classList.add("is-entering");
+        nextView.setAttribute("aria-hidden", "false");
+        activeViewKey = view;
+        panelViewEnterFrame = window.requestAnimationFrame(() => {
+            panelViewEnterFrame = null;
+            nextView.classList.remove("is-entering");
+            nextView.classList.add("is-active");
+        });
+        panelViewLeaveTimer = window.setTimeout(() => {
+            panelViews.forEach((node) => {
+                const isActive = node.dataset.view === activeViewKey;
+                node.classList.toggle("is-active", isActive);
+                node.classList.remove("is-entering");
+                node.classList.remove("is-leaving");
+                node.setAttribute("aria-hidden", String(!isActive));
+            });
+            panelViewLeaveTimer = null;
+        }, 180);
+    }
     function setLayoutMode(mode) {
         LAYOUT_MODES.forEach((name) => {
             document.body.classList.toggle(name, name === mode);
         });
+    }
+    function updateMinimalTransitionState(height) {
+        const progress = clamp01((height - MINIMAL_BASE_HEIGHT) / Math.max(1, BRIDGE_ENTRY_HEIGHT - MINIMAL_BASE_HEIGHT));
+        const eased = 1 - Math.pow(1 - progress, 1.35);
+        document.documentElement.style.setProperty("--minimal-grow-progress", eased.toFixed(3));
+        document.documentElement.style.setProperty("--minimal-slider-min-height", `${lerp(38, 54, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--minimal-slider-padding-y", `${lerp(7, 10, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--minimal-slider-padding-x", `${lerp(10, 11, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--minimal-track-height", `${lerp(22, 24, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--minimal-input-width", `${lerp(42, 46, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--minimal-swatch-min-height", `${lerp(42, 66, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--minimal-swatch-padding", `${lerp(6, 8, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--minimal-preview-height", `${lerp(28, 46, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--minimal-preview-radius", `${lerp(10, 12, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--minimal-overlay-font-size", `${lerp(10, 11, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--minimal-panel-gap", `${lerp(8, 10, eased).toFixed(2)}px`);
+        document.body.classList.remove("minimal-grow");
+        document.body.classList.remove("minimal-restored");
+    }
+    function updateBridgeTransitionState(height) {
+        const progress = clamp01((height - BRIDGE_ENTRY_HEIGHT) / Math.max(1, COMPACT_ENTRY_HEIGHT - BRIDGE_ENTRY_HEIGHT));
+        const eased = 1 - Math.pow(1 - progress, 1.2);
+        document.documentElement.style.setProperty("--bridge-grow-progress", eased.toFixed(3));
+        document.documentElement.style.setProperty("--bridge-app-gap", `${lerp(6, 12, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-card-padding", `${lerp(8, 14, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-slider-gap", `${lerp(5, 12, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-slider-row-gap", `${lerp(5, 10, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-slider-min-height", `${lerp(72, 108, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-title-size", `${lerp(10, 12, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-lock-size", `${lerp(20, 24, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-input-width", `${lerp(54, 70, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-input-font-size", `${lerp(9, 11, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-track-height", `${lerp(22, 30, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-swatch-gap", `${lerp(5, 10, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-swatch-min-height", `${lerp(96, 132, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-swatch-padding", `${lerp(8, 14, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-preview-width", `${lerp(78, 108, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-preview-min-height", `${lerp(74, 98, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-preview-radius", `${lerp(12, 16, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-meta-gap", `${lerp(2, 5, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-hex-font-size", `${lerp(10, 12, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--bridge-meta-font-size", `${lerp(9, 10, eased).toFixed(2)}px`);
+    }
+    function updateFullTransitionState(height) {
+        const isFull = getLayoutMode() === "layout-full";
+        if (!isFull) {
+            document.body.classList.remove("full-lean");
+            document.documentElement.style.setProperty("--full-lean-progress", "0");
+            document.documentElement.style.setProperty("--full-lean-app-padding", "10px");
+            document.documentElement.style.setProperty("--full-lean-app-gap", "10px");
+            document.documentElement.style.setProperty("--full-lean-card-padding", "12px");
+            document.documentElement.style.setProperty("--full-lean-track-height", "30px");
+            document.documentElement.style.setProperty("--full-lean-swatch-gap", "10px");
+            document.documentElement.style.setProperty("--full-lean-preview-width", "92px");
+            document.documentElement.style.setProperty("--full-lean-preview-min-height", "72px");
+            document.documentElement.style.setProperty("--full-lean-preview-radius", "14px");
+            document.documentElement.style.setProperty("--full-lean-meta-gap", "4px");
+            return;
+        }
+        const progress = clamp01((height - FULL_ENTRY_HEIGHT) / Math.max(1, FULL_READY_HEIGHT - FULL_ENTRY_HEIGHT));
+        const eased = 1 - Math.pow(1 - progress, 1.25);
+        document.documentElement.style.setProperty("--full-lean-progress", eased.toFixed(3));
+        document.documentElement.style.setProperty("--full-lean-app-padding", `${lerp(10, 11.5, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--full-lean-app-gap", `${lerp(10, 11, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--full-lean-card-padding", `${lerp(12, 13.5, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--full-lean-track-height", `${lerp(30, 33, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--full-lean-swatch-gap", `${lerp(10, 11, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--full-lean-preview-width", `${lerp(92, 102, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--full-lean-preview-min-height", `${lerp(72, 90, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--full-lean-preview-radius", `${lerp(14, 16, eased).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--full-lean-meta-gap", `${lerp(4, 5, eased).toFixed(2)}px`);
+        const canShowExpandedFull = height >= FULL_READY_HEIGHT && layoutModeFits("layout-full", height, { forceFullLean: false });
+        document.body.classList.toggle("full-lean", !canShowExpandedFull);
+    }
+    function setAdaptiveFillVars(prefix, sliderExtra, swatchExtra, previewExtra) {
+        document.documentElement.style.setProperty(`--${prefix}-slider-fill-extra`, `${Math.max(0, sliderExtra).toFixed(2)}px`);
+        document.documentElement.style.setProperty(`--${prefix}-swatch-fill-extra`, `${Math.max(0, swatchExtra).toFixed(2)}px`);
+        document.documentElement.style.setProperty(`--${prefix}-preview-fill-extra`, `${Math.max(0, previewExtra).toFixed(2)}px`);
+    }
+    function resetAdaptiveFillVars() {
+        setAdaptiveFillVars("minimal", 0, 0, 0);
+        setAdaptiveFillVars("bridge", 0, 0, 0);
+    }
+    function syncAdaptiveFillSpace() {
+        resetAdaptiveFillVars();
+        if (!panelStage) {
+            return;
+        }
+        const activeView = panelViews.find((node) => node.dataset.view === activeViewKey);
+        const activeGrid = activeView ? query(".panel-grid", activeView) : null;
+        if (!activeGrid) {
+            return;
+        }
+        const slack = Math.max(0, panelStage.clientHeight - activeGrid.scrollHeight - 2);
+        if (slack <= 0) {
+            return;
+        }
+        const mode = getLayoutMode();
+        if (mode === "layout-minimal") {
+            const sliderExtra = slack * 0.21;
+            const swatchExtra = slack - sliderExtra * 3;
+            const previewExtra = swatchExtra * 0.72;
+            setAdaptiveFillVars("minimal", sliderExtra, swatchExtra, previewExtra);
+            return;
+        }
+        if (mode === "layout-bridge") {
+            const sliderExtra = slack * 0.2;
+            const swatchExtra = slack - sliderExtra * 3;
+            const previewExtra = swatchExtra * 0.6;
+            setAdaptiveFillVars("bridge", sliderExtra, swatchExtra, previewExtra);
+            return;
+        }
     }
     function formatMinimalAxisValue(axis, value) {
         if (axis === "H") {
@@ -133,6 +335,9 @@
     }
     function formatOklch() {
         return `oklch(${formatAxisValue("L", state.L)}, ${formatAxisValue("C", state.C)}, ${formatAxisValue("H", state.H)})`;
+    }
+    function formatOklchValueLine() {
+        return `${formatAxisValue("L", state.L)}, ${formatAxisValue("C", state.C)}, ${formatAxisValue("H", state.H)}`;
     }
     function formatMinimalSwatchOverlay() {
         return `oklch(${Math.round(state.L * 100)}, ${Math.round(state.C * 100)}, ${Math.round(state.H)})`;
@@ -195,56 +400,52 @@
         const hsv = rgbToHsv(rgb);
         const hsl = rgbToHsl(rgb);
         document.documentElement.style.setProperty("--slider-thumb-color", state.hex);
-        if (currentPreview) {
-            currentPreview.style.backgroundColor = state.hex;
-            currentPreview.dataset.oklchOverlay = formatMinimalSwatchOverlay();
-        }
-        if (swatchHex) {
-            swatchHex.textContent = formatOklch();
-        }
-        if (swatchSubhex) {
-            swatchSubhex.textContent = state.hex;
-        }
-        if (swatchHsv) {
-            swatchHsv.textContent = `HSV ${hsv.h} ${formatPercent(hsv.s)} ${formatPercent(hsv.v)}`;
-        }
-        if (swatchHsl) {
-            swatchHsl.textContent = `HSL ${hsl.h} ${formatPercent(hsl.s)} ${formatPercent(hsl.l)}`;
-        }
-        if (gamutWarn) {
-            gamutWarn.classList.toggle("show", state.gamut !== "srgb");
-            gamutWarn.textContent =
-                state.gamut === "p3" ? "超出 sRGB (P3)" : state.gamut === "out" ? "超出 P3" : "";
-        }
+        queryAll(".current-preview").forEach((preview) => {
+            preview.style.backgroundColor = state.hex;
+            preview.dataset.oklchOverlay = formatMinimalSwatchOverlay();
+        });
+        queryAll(".swatch-oklch-value").forEach((node) => {
+            node.textContent = formatOklchValueLine();
+        });
+        queryAll(".swatch-subhex").forEach((node) => {
+            node.textContent = state.hex;
+        });
+        queryAll(".swatch-hsv").forEach((node) => {
+            node.textContent = `HSV ${hsv.h} ${formatPercent(hsv.s)} ${formatPercent(hsv.v)}`;
+        });
+        queryAll(".swatch-hsl").forEach((node) => {
+            node.textContent = `HSL ${hsl.h} ${formatPercent(hsl.s)} ${formatPercent(hsl.l)}`;
+        });
+        queryAll(".gamut-warning").forEach((node) => {
+            node.classList.toggle("show", state.gamut !== "srgb");
+            node.textContent = state.gamut === "p3" ? "超出 sRGB" : state.gamut === "out" ? "超出 P3" : "";
+        });
     }
     function updateSliderUI(axis) {
-        const row = getSliderCard(axis);
-        if (!row) {
-            return;
-        }
-        const thumb = query(".slider-thumb", row);
-        const input = query(".slider-input", row);
-        if (!thumb || !input) {
-            return;
-        }
         const range = RANGES[axis];
-        thumb.style.left = `${((state[axis] - range[0]) / (range[1] - range[0])) * 100}%`;
-        input.value = isMinimalLayout() ? formatMinimalAxisValue(axis, state[axis]) : formatAxisValue(axis, state[axis]);
+        const displayValue = isMinimalLayout() ? formatMinimalAxisValue(axis, state[axis]) : formatAxisValue(axis, state[axis]);
+        getSliderCards(axis).forEach((row) => {
+            const thumb = query(".slider-thumb", row);
+            const input = query(".slider-input", row);
+            if (!thumb || !input) {
+                return;
+            }
+            thumb.style.left = `${((state[axis] - range[0]) / (range[1] - range[0])) * 100}%`;
+            input.value = displayValue;
+        });
     }
     function updateLockButtons() {
         AXES.forEach((axis) => {
-            const button = document.getElementById(`btn-lock-${axis.toLowerCase()}`);
-            if (!button) {
-                return;
-            }
-            const isLocked = isAxisLocked(axis);
-            const iconEl = button.querySelector(".icon");
-            if (iconEl) {
-                iconEl.src = isLocked ? "icons/lock.svg" : "icons/unlock.svg";
-                iconEl.alt = isLocked ? "已锁定" : "解锁";
-            }
-            button.title = `${isLocked ? "取消锁定 " : "锁定 "}${axis}`;
-            button.classList.toggle("active", isLocked);
+            queryAll(`.slider-lock[data-axis="${axis}"]`).forEach((button) => {
+                const isLocked = isAxisLocked(axis);
+                const iconEl = button.querySelector(".icon");
+                if (iconEl) {
+                    iconEl.src = isLocked ? "icons/lock.svg" : "icons/unlock.svg";
+                    iconEl.alt = isLocked ? "已锁定" : "解锁";
+                }
+                button.title = `${isLocked ? "取消锁定 " : "锁定 "}${axis}`;
+                button.classList.toggle("active", isLocked);
+            });
         });
     }
     function updateTopmostButton(isOnTop) {
@@ -307,20 +508,61 @@
         updateLockButtons();
         scheduleGradientRender();
     }
-    function layoutModeFits(mode) {
+    function layoutModeFits(mode, height = window.innerHeight, options) {
         if (!appRoot) {
             return true;
         }
-        setLayoutMode(mode);
+        const previousMode = getLayoutMode();
+        const previousView = activeViewKey;
+        const previousFullLean = document.body.classList.contains("full-lean");
         document.body.classList.add("measuring-layout");
-        const fits = appRoot.scrollHeight <= window.innerHeight + LAYOUT_FIT_SLOP[mode];
+        setLayoutMode(mode);
+        if (mode === "layout-full") {
+            const useLean = options?.forceFullLean ?? height < FULL_READY_HEIGHT;
+            document.body.classList.toggle("full-lean", useLean);
+        }
+        else {
+            document.body.classList.remove("full-lean");
+        }
+        setActiveView(getViewKeyForMode(mode), { instant: true });
+        const fits = appRoot.scrollHeight + LAYOUT_SAFE_RESERVE[mode] <= height + LAYOUT_FIT_SLOP[mode];
+        setLayoutMode(previousMode);
+        document.body.classList.toggle("full-lean", previousFullLean);
+        setActiveView(previousView, { instant: true });
         document.body.classList.remove("measuring-layout");
         return fits;
     }
     function applyViewportSizing() {
+        const height = window.innerHeight;
         const previousMode = getLayoutMode();
-        const nextMode = LAYOUT_MODES.find((mode) => layoutModeFits(mode)) ?? "layout-minimal";
+        let nextMode;
+        updateMinimalTransitionState(height);
+        updateBridgeTransitionState(height);
+        if (height < BRIDGE_ENTRY_HEIGHT) {
+            nextMode = "layout-minimal";
+        }
+        else if (height < COMPACT_ENTRY_HEIGHT) {
+            nextMode = layoutModeFits("layout-bridge") ? "layout-bridge" : "layout-minimal";
+        }
+        else if (height < FULL_ENTRY_HEIGHT) {
+            nextMode = layoutModeFits("layout-compact", height) ? "layout-compact" : "layout-bridge";
+        }
+        else if (layoutModeFits("layout-full", height, { forceFullLean: true })) {
+            nextMode = "layout-full";
+        }
+        else if (layoutModeFits("layout-compact", height)) {
+            nextMode = "layout-compact";
+        }
+        else if (layoutModeFits("layout-bridge", height)) {
+            nextMode = "layout-bridge";
+        }
+        else {
+            nextMode = "layout-minimal";
+        }
         setLayoutMode(nextMode);
+        updateFullTransitionState(height);
+        setActiveView(getViewKeyForMode(nextMode));
+        syncAdaptiveFillSpace();
         if (previousMode !== nextMode) {
             AXES.forEach((axis) => {
                 updateSliderUI(axis);
@@ -356,14 +598,12 @@
     };
     function renderSliderGradients() {
         AXES.forEach((axis) => {
-            renderSliderGradient(axis);
+            getSliderCards(axis).forEach((row) => {
+                renderSliderGradient(axis, row);
+            });
         });
     }
-    function renderSliderGradient(axis) {
-        const row = getSliderCard(axis);
-        if (!row) {
-            return;
-        }
+    function renderSliderGradient(axis, row) {
         const canvas = query(".slider-track canvas", row);
         const track = query(".slider-track", row);
         if (!canvas || !track) {
@@ -463,15 +703,15 @@
     // Out-of-gamut pixels are cleared so the slider keeps the same "white gap"
     // language as the reference picker instead of showing mapped colors there.
     function renderGamutOverlay(context, width, height, gamutStates) {
-        const boundaryXs = [];
+        const boundaries = [];
         let previousGamut = null;
         for (let x = 0; x < width; x += 1) {
             const index = Math.min(Math.round((x / width) * SLIDER_SAMPLES), gamutStates.length - 1);
             const gamut = gamutStates[index];
             const isOut = gamut !== "srgb";
-            const previousIsOut = previousGamut !== null && previousGamut !== "srgb";
-            if (gamut !== previousGamut && previousGamut !== null && isOut !== previousIsOut) {
-                boundaryXs.push(x);
+            if (gamut !== previousGamut && previousGamut !== null) {
+                const kind = gamut === "srgb" || previousGamut === "srgb" ? "srgb" : "p3";
+                boundaries.push({ x, kind });
             }
             previousGamut = gamut;
             if (!isOut) {
@@ -479,11 +719,12 @@
             }
             context.clearRect(x, 0, 1, height);
         }
-        boundaryXs.forEach((x) => {
+        boundaries.forEach(({ x, kind }) => {
             context.beginPath();
             context.moveTo(x + 0.5, 1);
             context.lineTo(x + 0.5, height - 1);
-            context.strokeStyle = "rgba(148, 115, 171, 0.72)";
+            context.strokeStyle =
+                kind === "srgb" ? "rgba(148, 115, 171, 0.72)" : "rgba(215, 124, 152, 0.72)";
             context.lineWidth = 1;
             context.setLineDash([3, 3]);
             context.stroke();
@@ -492,133 +733,131 @@
     }
     function bindSliderInteractions() {
         AXES.forEach((axis) => {
-            const row = getSliderCard(axis);
-            if (!row) {
-                return;
-            }
-            const track = query(".slider-track", row);
-            const input = query(".slider-input", row);
-            if (!track || !input) {
-                return;
-            }
-            track.addEventListener("dragstart", (event) => {
-                event.preventDefault();
-            });
-            track.addEventListener("selectstart", (event) => {
-                event.preventDefault();
-            });
-            track.addEventListener("contextmenu", (event) => {
-                event.preventDefault();
-            });
-            track.addEventListener("pointerdown", (event) => {
-                if (event.pointerType === "mouse" && event.button !== 0) {
+            getSliderCards(axis).forEach((row) => {
+                const track = query(".slider-track", row);
+                const input = query(".slider-input", row);
+                if (!track || !input) {
                     return;
                 }
-                event.stopPropagation();
-                event.preventDefault();
-                const getClientXPct = (clientX) => {
+                track.addEventListener("dragstart", (event) => {
+                    event.preventDefault();
+                });
+                track.addEventListener("selectstart", (event) => {
+                    event.preventDefault();
+                });
+                track.addEventListener("contextmenu", (event) => {
+                    event.preventDefault();
+                });
+                track.addEventListener("pointerdown", (event) => {
+                    if (event.pointerType === "mouse" && event.button !== 0) {
+                        return;
+                    }
+                    event.stopPropagation();
+                    event.preventDefault();
+                    const getClientXPct = (clientX) => {
+                        const rect = track.getBoundingClientRect();
+                        return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+                    };
+                    const applyFromClientX = (clientX) => {
+                        const rect = track.getBoundingClientRect();
+                        const pct = getClientXPct(clientX);
+                        const range = RANGES[axis];
+                        const rawValue = range[0] + pct * (range[1] - range[0]);
+                        const snappedValue = getSnappedAxisValue(axis, rawValue, rect.width);
+                        applyAxisValue(axis, snappedValue);
+                    };
                     const rect = track.getBoundingClientRect();
-                    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-                };
-                const applyFromClientX = (clientX) => {
-                    const rect = track.getBoundingClientRect();
-                    const pct = getClientXPct(clientX);
                     const range = RANGES[axis];
-                    const rawValue = range[0] + pct * (range[1] - range[0]);
-                    const snappedValue = getSnappedAxisValue(axis, rawValue, rect.width);
-                    applyAxisValue(axis, snappedValue);
-                };
-                const rect = track.getBoundingClientRect();
-                const range = RANGES[axis];
-                const currentPct = (state[axis] - range[0]) / (range[1] - range[0]);
-                const currentThumbX = currentPct * rect.width;
-                const downX = event.clientX - rect.left;
-                let isDragging = Math.abs(downX - currentThumbX) <= 16;
-                let jumpTimer = null;
-                const clearJumpAnimation = () => {
-                    track.classList.remove("is-jumping");
-                    if (jumpTimer !== null) {
-                        window.clearTimeout(jumpTimer);
-                        jumpTimer = null;
-                    }
-                };
-                if (!isDragging) {
-                    track.classList.add("is-jumping");
-                    jumpTimer = window.setTimeout(() => {
+                    const currentPct = (state[axis] - range[0]) / (range[1] - range[0]);
+                    const currentThumbX = currentPct * rect.width;
+                    const downX = event.clientX - rect.left;
+                    let isDragging = Math.abs(downX - currentThumbX) <= 16;
+                    let jumpTimer = null;
+                    const clearJumpAnimation = () => {
                         track.classList.remove("is-jumping");
-                        jumpTimer = null;
-                    }, 220);
-                }
-                applyFromClientX(event.clientX);
-                try {
-                    track.setPointerCapture(event.pointerId);
-                }
-                catch {
-                    // Some environments may not support pointer capture reliably.
-                }
-                const onMove = (moveEvent) => {
-                    if (moveEvent.pointerId !== event.pointerId) {
-                        return;
-                    }
-                    const moveX = moveEvent.clientX - rect.left;
-                    if (!isDragging && Math.abs(moveX - downX) > 3) {
-                        isDragging = true;
-                    }
-                    if (isDragging) {
-                        clearJumpAnimation();
-                    }
-                    applyFromClientX(moveEvent.clientX);
-                };
-                const onFinish = (finishEvent) => {
-                    if (finishEvent.pointerId !== event.pointerId) {
-                        return;
-                    }
-                    track.removeEventListener("pointermove", onMove);
-                    track.removeEventListener("pointerup", onFinish);
-                    track.removeEventListener("pointercancel", onFinish);
-                    track.removeEventListener("lostpointercapture", onFinish);
-                    clearJumpAnimation();
-                    try {
-                        if (track.hasPointerCapture(event.pointerId)) {
-                            track.releasePointerCapture(event.pointerId);
+                        if (jumpTimer !== null) {
+                            window.clearTimeout(jumpTimer);
+                            jumpTimer = null;
                         }
+                    };
+                    if (!isDragging) {
+                        track.classList.add("is-jumping");
+                        jumpTimer = window.setTimeout(() => {
+                            track.classList.remove("is-jumping");
+                            jumpTimer = null;
+                        }, 220);
+                    }
+                    applyFromClientX(event.clientX);
+                    try {
+                        track.setPointerCapture(event.pointerId);
                     }
                     catch {
-                        // Ignore environments that do not expose pointer capture state consistently.
+                        // Some environments may not support pointer capture reliably.
                     }
-                };
-                track.addEventListener("pointermove", onMove);
-                track.addEventListener("pointerup", onFinish);
-                track.addEventListener("pointercancel", onFinish);
-                track.addEventListener("lostpointercapture", onFinish);
+                    const onMove = (moveEvent) => {
+                        if (moveEvent.pointerId !== event.pointerId) {
+                            return;
+                        }
+                        const moveX = moveEvent.clientX - rect.left;
+                        if (!isDragging && Math.abs(moveX - downX) > 3) {
+                            isDragging = true;
+                        }
+                        if (isDragging) {
+                            clearJumpAnimation();
+                        }
+                        applyFromClientX(moveEvent.clientX);
+                    };
+                    const onFinish = (finishEvent) => {
+                        if (finishEvent.pointerId !== event.pointerId) {
+                            return;
+                        }
+                        track.removeEventListener("pointermove", onMove);
+                        track.removeEventListener("pointerup", onFinish);
+                        track.removeEventListener("pointercancel", onFinish);
+                        track.removeEventListener("lostpointercapture", onFinish);
+                        clearJumpAnimation();
+                        try {
+                            if (track.hasPointerCapture(event.pointerId)) {
+                                track.releasePointerCapture(event.pointerId);
+                            }
+                        }
+                        catch {
+                            // Ignore environments that do not expose pointer capture state consistently.
+                        }
+                    };
+                    track.addEventListener("pointermove", onMove);
+                    track.addEventListener("pointerup", onFinish);
+                    track.addEventListener("pointercancel", onFinish);
+                    track.addEventListener("lostpointercapture", onFinish);
+                });
+                input.addEventListener("change", () => {
+                    try {
+                        const value = parseDisplayedAxisValue(axis, input.value);
+                        applyAxisValue(axis, value);
+                    }
+                    catch {
+                        input.value = isMinimalLayout()
+                            ? formatMinimalAxisValue(axis, state[axis])
+                            : formatAxisValue(axis, state[axis]);
+                    }
+                });
+                input.addEventListener("keydown", (event) => {
+                    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+                        return;
+                    }
+                    event.preventDefault();
+                    const direction = event.key === "ArrowUp" ? 1 : -1;
+                    const delta = getAxisStepDelta(axis, direction, event);
+                    applyAxisValue(axis, state[axis] + delta);
+                });
+                input.addEventListener("wheel", (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const direction = event.deltaY < 0 ? 1 : -1;
+                    const delta = getAxisStepDelta(axis, direction, event);
+                    applyAxisValue(axis, state[axis] + delta);
+                }, { passive: false });
             });
-            input.addEventListener("change", () => {
-                try {
-                    const value = parseDisplayedAxisValue(axis, input.value);
-                    applyAxisValue(axis, value);
-                }
-                catch {
-                    input.value = isMinimalLayout()
-                        ? formatMinimalAxisValue(axis, state[axis])
-                        : formatAxisValue(axis, state[axis]);
-                }
-            });
-            input.addEventListener("keydown", (event) => {
-                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
-                    return;
-                }
-                event.preventDefault();
-                const direction = event.key === "ArrowUp" ? 1 : -1;
-                const delta = getAxisStepDelta(axis, direction, event);
-                applyAxisValue(axis, state[axis] + delta);
-            });
-            input.addEventListener("wheel", (event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                const direction = event.deltaY < 0 ? 1 : -1;
-                const delta = getAxisStepDelta(axis, direction, event);
-                applyAxisValue(axis, state[axis] + delta);
-            }, { passive: false });
         });
     }
     function evaluateExpr(expr) {
@@ -636,6 +875,7 @@
     let pickAnimateTimer = null;
     let saveWindowSizeTimer = null;
     let windowResizeFrame = null;
+    let layoutResizeClassTimer = null;
     function stopPickPolling() {
         if (pickPollTimer !== null) {
             window.clearInterval(pickPollTimer);
@@ -668,12 +908,21 @@
         }, 180);
     }
     function handleViewportResize() {
+        document.body.classList.add("resizing-layout");
+        if (layoutResizeClassTimer !== null) {
+            window.clearTimeout(layoutResizeClassTimer);
+        }
+        layoutResizeClassTimer = window.setTimeout(() => {
+            document.body.classList.remove("resizing-layout");
+            layoutResizeClassTimer = null;
+        }, 140);
         applyViewportSizing();
         if (windowResizeFrame !== null) {
             window.cancelAnimationFrame(windowResizeFrame);
         }
         windowResizeFrame = window.requestAnimationFrame(() => {
             windowResizeFrame = null;
+            syncAdaptiveFillSpace();
             scheduleGradientRender();
         });
         persistWindowSize();
@@ -760,9 +1009,9 @@
                 });
             });
         }
-        AXES.forEach((axis) => {
-            const button = document.getElementById(`btn-lock-${axis.toLowerCase()}`);
-            if (!button) {
+        queryAll(".slider-lock[data-axis]").forEach((button) => {
+            const axis = button.dataset.axis;
+            if (!axis || !AXES.includes(axis)) {
                 return;
             }
             button.addEventListener("click", (event) => {
@@ -832,6 +1081,7 @@
     }
     window.requestAnimationFrame(() => {
         applyViewportSizing();
+        syncAdaptiveFillSpace();
         syncTopmostState();
         syncPickHotkey();
         startHotkeyPickWatcher();
