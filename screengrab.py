@@ -429,6 +429,9 @@ def run():
             if not getattr(on_tick, "_c_dn", False):
                 r, g, b = last_rgb[0]
                 pyperclip.copy(_display(MODES[mode[0]], r, g, b)[1])
+                result[0] = PICK_CANCELLED
+                cleanup()
+                return
             on_tick._c_dn = True
         else:
             on_tick._c_dn = False
@@ -577,6 +580,10 @@ def prewarm_picker_process():
     _ensure_picker_process()
 
 
+def cancel_screen_pick():
+    _stop_picker_process()
+
+
 def _request_pick() -> str:
     process = _ensure_picker_process()
     if not process.stdin or not process.stdout:
@@ -584,7 +591,10 @@ def _request_pick() -> str:
     try:
         process.stdin.write("PICK\n")
         process.stdin.flush()
-        return process.stdout.readline().strip()
+        result = process.stdout.readline()
+        if not result:
+            return PICK_CANCELLED if process.poll() is not None else PICK_ERROR
+        return result.strip()
     except Exception:
         _stop_picker_process()
         return PICK_ERROR

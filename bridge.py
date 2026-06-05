@@ -46,6 +46,21 @@ class Bridge:
         self._pending_pick = None
         self._on_top_state = True
         self._picker_prewarmed = False
+        self._pick_token = 0
+
+    def _show_window(self):
+        if self._window:
+            try:
+                self._window.show()
+            except Exception:
+                pass
+
+    def _hide_window(self):
+        if self._window:
+            try:
+                self._window.hide()
+            except Exception:
+                pass
 
     def set_window(self, window):
         self._window = window
@@ -126,14 +141,12 @@ class Bridge:
         """
         from screengrab import PICK_CANCELLED, PICK_ERROR, pick_screen_color
 
+        self._pick_token += 1
+        pick_token = self._pick_token
         self._pending_pick = None
 
         # Hide the window so the user can click through to their app
-        if self._window:
-            try:
-                self._window.hide()
-            except Exception:
-                pass
+        self._hide_window()
 
         def _pick():
             import time
@@ -143,20 +156,28 @@ class Bridge:
             except Exception:
                 pick_result = PICK_ERROR
 
-            self._pending_pick = pick_result
-            if pick_result and pick_result.startswith("#"):
-                hex_str = pick_result
-                self.copy_to_clipboard(hex_str)
+            if pick_token == self._pick_token:
+                self._pending_pick = pick_result
+                if pick_result and pick_result.startswith("#"):
+                    hex_str = pick_result
+                    self.copy_to_clipboard(hex_str)
 
-            # Show window again
-            if self._window:
-                try:
-                    self._window.show()
-                except Exception:
-                    pass
+            self._show_window()
 
         t = threading.Thread(target=_pick, daemon=True)
         t.start()
+        return ""
+
+    def cancel_screen_pick(self) -> str:
+        from screengrab import PICK_CANCELLED, cancel_screen_pick
+
+        self._pick_token += 1
+        self._pending_pick = PICK_CANCELLED
+        try:
+            cancel_screen_pick()
+        except Exception:
+            pass
+        self._show_window()
         return ""
 
     def get_pending_pick(self) -> str:

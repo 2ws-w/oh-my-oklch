@@ -22,6 +22,7 @@
     CANCELLED: "__CANCELLED__",
     ERROR: "__ERROR__",
   } as const;
+  let gradientRenderFrame: number | null = null;
 
   const sliderSnapPoints: Record<Axis, SliderSnapPoint[]> = { L: [], C: [], H: [] };
 
@@ -271,7 +272,38 @@
     renderSliderGradients();
   }
 
-  function setOKLCH(L: number, C: number, H: number): void {
+  function scheduleGradientRender(): void {
+    if (gradientRenderFrame !== null) {
+      window.cancelAnimationFrame(gradientRenderFrame);
+    }
+
+    gradientRenderFrame = window.requestAnimationFrame(() => {
+      gradientRenderFrame = null;
+      renderSliderGradients();
+    });
+  }
+
+  function refreshUIDeferred(): void {
+    updateSwatch();
+
+    AXES.forEach((axis) => {
+      updateSliderUI(axis);
+    });
+
+    updateLockButtons();
+    scheduleGradientRender();
+  }
+
+  function setOKLCH(
+    L: number,
+    C: number,
+    H: number,
+    options?: {
+      deferGradients?: boolean;
+    },
+  ): void {
+    const deferGradients = Boolean(options?.deferGradients);
+
     if (!isAxisLocked("L")) {
       state.L = sanitizeAxisValue("L", L);
     }
@@ -282,6 +314,11 @@
 
     if (!isAxisLocked("H")) {
       state.H = sanitizeAxisValue("H", H);
+    }
+
+    if (deferGradients) {
+      refreshUIDeferred();
+      return;
     }
 
     refreshUI();
@@ -611,7 +648,7 @@
 
       pickPollTimeout = window.setTimeout(() => {
         stopPickPolling();
-        alert("屏幕取色超时，已自动结束。");
+        void api("cancel_screen_pick");
       }, 30000);
     });
   }
@@ -706,8 +743,12 @@
       void api("start_window_drag");
     });
   }
-  syncTopmostState();
-  setOKLCH(state.L, state.C, state.H);
+
+  window.requestAnimationFrame(() => {
+    syncTopmostState();
+    setOKLCH(state.L, state.C, state.H, { deferGradients: true });
+    document.body.classList.add("app-ready");
+  });
 
   console.log("[oh-my-oklch] ready (TypeScript color runtime)");
 })();

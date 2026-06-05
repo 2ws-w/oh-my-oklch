@@ -4,9 +4,48 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>oh-my-oklch</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background:
+        radial-gradient(circle at top right, rgba(222, 201, 231, 0.72), transparent 28%),
+        linear-gradient(180deg, #f0edf3 0%, #ece9ef 100%);
+      color: #201b27;
+      font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    #boot-shell {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at top right, rgba(222, 201, 231, 0.72), transparent 28%),
+        linear-gradient(180deg, #f0edf3 0%, #ece9ef 100%);
+      z-index: 9999;
+      transition: opacity 0.18s ease;
+    }
+    #boot-shell span {
+      padding: 10px 14px;
+      border: 1px solid rgba(119, 98, 137, 0.18);
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.72);
+      color: #7e768a;
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      box-shadow: 0 10px 24px rgba(78, 56, 98, 0.08);
+    }
+    body.app-ready #boot-shell {
+      opacity: 0;
+      pointer-events: none;
+    }
+  </style>
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
+
+<div id="boot-shell"><span>正在加载颜色面板...</span></div>
 
 <!-- ================================================================== -->
 <!--  Help tooltip  (injected by app.js to keep the main layout lean)   -->

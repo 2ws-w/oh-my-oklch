@@ -38,7 +38,7 @@ def main():
         frameless=True,
         on_top=True,
         easy_drag=False,
-        background_color="#f5f5f7",
+        background_color="#ece9ef",
         js_api=bridge,
     )
 
