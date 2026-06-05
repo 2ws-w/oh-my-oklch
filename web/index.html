@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>oh-my-oklch</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div id="app">
+
+  <!-- title bar (drag handle) — only this area moves the window -->
+  <div class="title-bar">
+    <h1>oh-my-oklch</h1>
+    <div class="window-actions">
+      <button id="btn-toggle-topmost" title="切换置顶">📌</button>
+      <button id="btn-pick-top" title="屏幕取色">🎯</button>
+      <button id="btn-min" title="最小化">─</button>
+      <button id="btn-close" title="关闭">✕</button>
+    </div>
+  </div>
+
+  <!-- 4-cell chart grid -->
+  <div class="charts">
+    <!-- H-C slice (fixed L) -->
+    <div class="chart-cell" id="chart-hc">
+      <canvas></canvas>
+      <span class="chart-label">H ⇢ C</span>
+    </div>
+    <!-- H-L slice (fixed C) -->
+    <div class="chart-cell" id="chart-hl">
+      <canvas></canvas>
+      <span class="chart-label">H ⇢ L</span>
+    </div>
+    <!-- color swatch preview -->
+    <div class="swatch-cell" id="swatch">
+      <div class="swatch-preview"></div>
+      <span class="swatch-hex">#80A0C0</span>
+      <span class="gamut-warning">超出 sRGB</span>
+      <div class="format-tabs">
+        <button class="fmt-btn active" data-fmt="hex">HEX</button>
+        <button class="fmt-btn" data-fmt="rgb">RGB</button>
+        <button class="fmt-btn" data-fmt="oklch">OKLCH</button>
+      </div>
+    </div>
+    <!-- L-C slice (fixed H) -->
+    <div class="chart-cell" id="chart-lc">
+      <canvas></canvas>
+      <span class="chart-label">C ⇡ L ⇢</span>
+    </div>
+  </div>
+
+  <!-- sliders -->
+  <div class="controls">
+    <div class="slider-row slider-l">
+      <span class="slider-label">L</span>
+      <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
+      <input class="slider-input" type="text" value="0.5">
+    </div>
+    <div class="slider-row slider-c">
+      <span class="slider-label">C</span>
+      <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
+      <input class="slider-input" type="text" value="0.15">
+    </div>
+    <div class="slider-row slider-h">
+      <span class="slider-label">H</span>
+      <div class="slider-track"><canvas></canvas><div class="slider-thumb"></div></div>
+      <input class="slider-input" type="text" value="180">
+    </div>
+  </div>
+
+  <!-- color history dots -->
+  <div id="history-dots" class="history-dots"></div>
+
+  <!-- palette bar -->
+  <div class="palette-bar">
+    <button id="btn-save-palette" title="保存当前色板">💾 存色板</button>
+    <select id="palette-select" class="palette-select"></select>
+    <button id="btn-load-palette" title="载入选中色板">📂 载入</button>
+    <button id="btn-export-ase" title="导出 .ase 供 CSP 导入">📤 ASE</button>
+    <button id="btn-delete-palette" title="删除选中色板">🗑️</button>
+  </div>
+
+  <!-- toolbar -->
+  <div class="toolbar">
+    <button id="btn-pick">🎯 取色</button>
+    <button id="btn-copy">📋 复制</button>
+    <button id="btn-lock-l">🔓 L</button>
+    <button id="btn-lock-c">🔓 C</button>
+    <button id="btn-lock-h">🔓 H</button>
+    <button id="btn-harmony">🎨 配色</button>
+  </div>
+
+</div>
+
+<script src="js/color.js"></script>
+<script src="js/app.js"></script>
+<script src="js/chart.js"></script>
+<script src="js/harmony.js"></script>
+
+</body>
+</html>
