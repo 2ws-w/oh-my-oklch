@@ -11,6 +11,7 @@ Usage:
 
 import os
 import sys
+from pathlib import Path
 import webview
 
 from bridge import Bridge
@@ -24,11 +25,13 @@ def main():
 
     bridge = Bridge()
 
-    html_path = os.path.join(base, "web", "index.html")
+    # Use file:// URI to handle special chars in path (e.g. #)
+    html_path = Path(base) / "web" / "index.html"
+    html_url = html_path.as_uri()
 
     window = webview.create_window(
         title="oh-my-oklch",
-        url=html_path,
+        url=html_url,
         width=360,
         height=660,
         min_size=(320, 520),

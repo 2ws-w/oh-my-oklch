@@ -259,10 +259,6 @@
     }
 
     refreshUI();
-
-    if (typeof window.onColorChanged === "function") {
-      window.onColorChanged(state.L, state.C, state.H);
-    }
   }
 
   window.setOKLCH = setOKLCH;

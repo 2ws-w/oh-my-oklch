@@ -210,9 +210,6 @@
             state.H = sanitizeAxisValue("H", H);
         }
         refreshUI();
-        if (typeof window.onColorChanged === "function") {
-            window.onColorChanged(state.L, state.C, state.H);
-        }
     }
     window.setOKLCH = setOKLCH;
     window.onScreenPick = (hex) => {

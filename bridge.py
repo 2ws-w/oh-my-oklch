@@ -3,8 +3,6 @@
 Every public method on Bridge is callable from JS as:
 
     pywebview.api.method_name(arg1, arg2, ...)
-
-Color math uses colorMath.py's OKLab matrices + primitives.
 """
 
 import json
@@ -12,82 +10,14 @@ import ctypes
 import os
 import threading
 
-import numpy as np
 import clr
 
 clr.AddReference("System")
 from System import Action
 
-from colorMath import (
-    _M1,
-    _M1_inv,
-    _M2,
-    _M2_inv,
-    srgb_gamma,
-    srgb_gamma_inv,
-)
-
 
 def _to_json(obj) -> str:
     return json.dumps(obj, ensure_ascii=False)
-
-
-def _clamp(r: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, r))
-
-
-# ====================================================================
-#  sRGB ↔ OKLCH conversion
-# ====================================================================
-#
-#  Pipeline (forward):
-#    sRGB → linear sRGB → LMS (_M1) → ∛ → OKLab (_M2) → OKLCH
-#
-#  Pipeline (reverse):
-#    OKLCH → OKLab → _M2⁻¹ → ³ → LMS → _M1⁻¹ → linear sRGB → sRGB
-# ====================================================================
-
-
-def _srgb_to_oklch(r: float, g: float, b: float):
-    """sRGB (0–1) → OKLCH (L, C, H)."""
-    # sRGB → linear
-    lin = np.array([r, g, b])
-    lin = srgb_gamma_inv(lin)
-    # linear sRGB → LMS
-    lms = lin @ _M1.T
-    # LMS → OKLab (cube-root)
-    lms_root = np.cbrt(np.maximum(lms, 0))
-    oklab = lms_root @ _M2.T
-    L, a, b_ = float(oklab[0]), float(oklab[1]), float(oklab[2])
-    C = np.sqrt(a ** 2 + b_ ** 2)
-    H = float(np.degrees(np.arctan2(b_, a)) % 360)
-    return L, C, H
-
-
-def _oklch_to_linear(L: float, C: float, H: float):
-    """OKLCH → linear sRGB (R, G, B) — may be out of [0,1] (no gamma)."""
-    Hr = np.radians(H)
-    a = C * np.cos(Hr)
-    b_ = C * np.sin(Hr)
-    oklab = np.array([L, a, b_])
-    # OKLab → LMS (cube)
-    lms_root = oklab @ _M2_inv.T
-    lms = lms_root ** 3
-    # LMS → linear sRGB
-    lin = lms @ _M1_inv.T
-    return float(lin[0]), float(lin[1]), float(lin[2])
-
-
-def _oklch_to_srgb(L: float, C: float, H: float):
-    """OKLCH → gamma-encoded sRGB (R, G, B) — may be out of [0,1]."""
-    r, g, b = _oklch_to_linear(L, C, H)
-    encoded = srgb_gamma(np.array([r, g, b]))
-    return float(encoded[0]), float(encoded[1]), float(encoded[2])
-
-
-# ====================================================================
-#  Helpers
-# ====================================================================
 
 
 def _hex_to_rgb(hex_str: str):
@@ -101,11 +31,6 @@ def _hex_to_rgb(hex_str: str):
         int(h[2:4], 16) / 255.0,
         int(h[4:6], 16) / 255.0,
     )
-
-
-def _rgb_to_hex(r: float, g: float, b: float) -> str:
-    r, g, b = _clamp(r, 0, 1), _clamp(g, 0, 1), _clamp(b, 0, 1)
-    return f"#{round(r * 255):02X}{round(g * 255):02X}{round(b * 255):02X}"
 
 
 # ====================================================================
@@ -184,75 +109,6 @@ class Bridge:
         setattr(self._window, "_Window__on_top", on_top)
         self._on_top_state = on_top
         return self._on_top_state
-
-    # ---- color conversion ----------------------
-
-    def oklch_to_hex(self, L: float, C: float, H: float) -> str:
-        r, g, b = _oklch_to_srgb(L, C, H)
-        return _rgb_to_hex(r, g, b)
-
-    def oklch_to_srgb(self, L: float, C: float, H: float):
-        r, g, b = _oklch_to_srgb(L, C, H)
-        return _to_json({
-            "r": round(_clamp(r, 0, 1), 4),
-            "g": round(_clamp(g, 0, 1), 4),
-            "b": round(_clamp(b, 0, 1), 4),
-        })
-
-    def hex_to_oklch(self, hex_str: str):
-        sr, sg, sb = _hex_to_rgb(hex_str)
-        L, C, H = _srgb_to_oklch(sr, sg, sb)
-        return _to_json({
-            "L": round(L, 4),
-            "C": round(C, 4),
-            "H": round(H, 4),
-        })
-
-    def srgb_to_oklch(self, r: float, g: float, b: float):
-        """Raw sRGB (0–1) → OKLCH. Used by chart rendering."""
-        L, C, H = _srgb_to_oklch(r, g, b)
-        return _to_json({"L": round(L, 4), "C": round(C, 4), "H": round(H, 4)})
-
-    # ---- gamut --------------------------------
-
-    def gamut_check(self, L: float, C: float, H: float) -> str:
-        r, g, b = _oklch_to_srgb(L, C, H)
-        if 0.0 <= r <= 1.0 and 0.0 <= g <= 1.0 and 0.0 <= b <= 1.0:
-            return "srgb"
-        if -0.1 < r < 1.1 and -0.1 < g < 1.1 and -0.1 < b < 1.1:
-            return "p3"
-        return "out"
-
-    # ---- batch (for chart rendering) ----------
-
-    def batch_oklch_to_rgb(self, values_json: str):
-        """Batch convert OKLCH → clamped sRGB (R,G,B).
-
-        `values_json` is a JSON array of [L,C,H] triples.
-        Returns JSON array of [R,G,B] clamped triples.
-        """
-        values = json.loads(values_json)
-        L_vals = np.array([v[0] for v in values])
-        C_vals = np.array([v[1] for v in values])
-        H_vals = np.array([v[2] for v in values])
-
-        Hr = np.radians(H_vals)
-        a = C_vals * np.cos(Hr)
-        b_ = C_vals * np.sin(Hr)
-        oklab = np.stack([L_vals, a, b_], axis=-1)
-        lms_root = oklab @ _M2_inv.T
-        lms = lms_root ** 3
-        lin = lms @ _M1_inv.T
-        lin = np.clip(lin, 0, 1)
-
-        result = []
-        for i in range(len(values)):
-            result.append([
-                round(float(lin[i, 0]), 4),
-                round(float(lin[i, 1]), 4),
-                round(float(lin[i, 2]), 4),
-            ])
-        return _to_json(result)
 
     # ---- clipboard ----------------------------
 

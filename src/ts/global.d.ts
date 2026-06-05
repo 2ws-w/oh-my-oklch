@@ -46,6 +46,4 @@ interface Window {
   pywebview?: PywebviewBridge;
   setOKLCH?: (L: number, C: number, H: number) => void;
   onScreenPick?: (hex: string) => void;
-  onColorChanged?: (L: number, C: number, H: number) => void;
-  redrawCharts?: () => void;
 }
