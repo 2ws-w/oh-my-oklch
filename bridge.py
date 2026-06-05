@@ -182,6 +182,7 @@ class Bridge:
         self._picker_prewarmed = False
         self._pick_token = 0
         self._pick_in_progress = False
+        self._hotkey_pick_requested = False
         self._settings = self._load_settings()
         self._hotkey_manager = GlobalHotkeyManager(self._on_pick_hotkey)
         configured_hotkey = self._settings.get("pick_hotkey", "Ctrl+1")
@@ -196,6 +197,7 @@ class Bridge:
     def _on_pick_hotkey(self):
         if self._pick_in_progress:
             return
+        self._hotkey_pick_requested = True
         self.start_screen_pick()
 
     def _app_dir(self):
@@ -222,19 +224,23 @@ class Bridge:
         with open(self._settings_path(), "w", encoding="utf-8") as f:
             json.dump(self._settings, f, ensure_ascii=False, indent=2)
 
+    def _invoke_window_action(self, callback):
+        if not self._window:
+            return
+        native = getattr(self._window, "native", None)
+        try:
+            if native is not None and native.InvokeRequired:
+                native.Invoke(Action(callback))
+            else:
+                callback()
+        except Exception:
+            pass
+
     def _show_window(self):
-        if self._window:
-            try:
-                self._window.show()
-            except Exception:
-                pass
+        self._invoke_window_action(lambda: self._window and self._window.show())
 
     def _hide_window(self):
-        if self._window:
-            try:
-                self._window.hide()
-            except Exception:
-                pass
+        self._invoke_window_action(lambda: self._window and self._window.hide())
 
     def set_window(self, window):
         self._window = window
@@ -361,6 +367,11 @@ class Bridge:
 
     def get_pick_hotkey(self) -> str:
         return self._settings.get("pick_hotkey", "")
+
+    def consume_pick_hotkey_request(self) -> bool:
+        requested = self._hotkey_pick_requested
+        self._hotkey_pick_requested = False
+        return requested
 
     def set_pick_hotkey(self, hotkey: str) -> str:
         try:

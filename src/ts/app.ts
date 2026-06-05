@@ -349,7 +349,9 @@
     }
 
     const color = getColorMath().hexToOklch(hex);
-    setOKLCH(color.L, color.C, color.H);
+    runPickTransition(() => {
+      setOKLCH(color.L, color.C, color.H);
+    });
   };
 
   function renderSliderGradients(): void {
@@ -552,28 +554,108 @@
         return;
       }
 
-      track.addEventListener("mousedown", (event: MouseEvent) => {
+      track.addEventListener("dragstart", (event: DragEvent) => {
+        event.preventDefault();
+      });
+
+      track.addEventListener("selectstart", (event: Event) => {
+        event.preventDefault();
+      });
+
+      track.addEventListener("contextmenu", (event: MouseEvent) => {
+        event.preventDefault();
+      });
+
+      track.addEventListener("pointerdown", (event: PointerEvent) => {
+        if (event.pointerType === "mouse" && event.button !== 0) {
+          return;
+        }
+
         event.stopPropagation();
         event.preventDefault();
 
-        const rect = track.getBoundingClientRect();
+        const getClientXPct = (clientX: number): number => {
+          const rect = track.getBoundingClientRect();
+          return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+        };
 
-        const onMove = (moveEvent: MouseEvent): void => {
-          const pct = Math.max(0, Math.min(1, (moveEvent.clientX - rect.left) / rect.width));
+        const applyFromClientX = (clientX: number): void => {
+          const rect = track.getBoundingClientRect();
+          const pct = getClientXPct(clientX);
           const range = RANGES[axis];
           const rawValue = range[0] + pct * (range[1] - range[0]);
           const snappedValue = getSnappedAxisValue(axis, rawValue, rect.width);
           applyAxisValue(axis, snappedValue);
         };
 
-        const onUp = (): void => {
-          document.removeEventListener("mousemove", onMove);
-          document.removeEventListener("mouseup", onUp);
+        const rect = track.getBoundingClientRect();
+        const range = RANGES[axis];
+        const currentPct = (state[axis] - range[0]) / (range[1] - range[0]);
+        const currentThumbX = currentPct * rect.width;
+        const downX = event.clientX - rect.left;
+        let isDragging = Math.abs(downX - currentThumbX) <= 16;
+        let jumpTimer: number | null = null;
+
+        const clearJumpAnimation = (): void => {
+          track.classList.remove("is-jumping");
+          if (jumpTimer !== null) {
+            window.clearTimeout(jumpTimer);
+            jumpTimer = null;
+          }
         };
 
-        onMove(event);
-        document.addEventListener("mousemove", onMove);
-        document.addEventListener("mouseup", onUp);
+        if (!isDragging) {
+          track.classList.add("is-jumping");
+          jumpTimer = window.setTimeout(() => {
+            track.classList.remove("is-jumping");
+            jumpTimer = null;
+          }, 220);
+        }
+
+        applyFromClientX(event.clientX);
+
+        try {
+          track.setPointerCapture(event.pointerId);
+        } catch {
+          // Some environments may not support pointer capture reliably.
+        }
+
+        const onMove = (moveEvent: PointerEvent): void => {
+          if (moveEvent.pointerId !== event.pointerId) {
+            return;
+          }
+          const moveX = moveEvent.clientX - rect.left;
+          if (!isDragging && Math.abs(moveX - downX) > 3) {
+            isDragging = true;
+          }
+          if (isDragging) {
+            clearJumpAnimation();
+          }
+          applyFromClientX(moveEvent.clientX);
+        };
+
+        const onFinish = (finishEvent: PointerEvent): void => {
+          if (finishEvent.pointerId !== event.pointerId) {
+            return;
+          }
+          track.removeEventListener("pointermove", onMove);
+          track.removeEventListener("pointerup", onFinish);
+          track.removeEventListener("pointercancel", onFinish);
+          track.removeEventListener("lostpointercapture", onFinish);
+          clearJumpAnimation();
+          try {
+            if (track.hasPointerCapture(event.pointerId)) {
+              track.releasePointerCapture(event.pointerId);
+            }
+          } catch {
+            // Ignore environments that do not expose pointer capture state consistently.
+          }
+        };
+
+        track.addEventListener("pointermove", onMove);
+        track.addEventListener("pointerup", onFinish);
+        track.addEventListener("pointercancel", onFinish);
+        track.addEventListener("lostpointercapture", onFinish);
       });
 
       input.addEventListener("change", () => {
@@ -625,6 +707,8 @@
 
   let pickPollTimer: number | null = null;
   let pickPollTimeout: number | null = null;
+  let hotkeyPickWatchTimer: number | null = null;
+  let pickAnimateTimer: number | null = null;
 
   function stopPickPolling(): void {
     if (pickPollTimer !== null) {
@@ -638,36 +722,68 @@
     }
   }
 
-  function startPick(): void {
+  function runPickTransition(applyChange: () => void): void {
+    document.body.classList.add("pick-animating");
+    if (pickAnimateTimer !== null) {
+      window.clearTimeout(pickAnimateTimer);
+      pickAnimateTimer = null;
+    }
+    applyChange();
+    pickAnimateTimer = window.setTimeout(() => {
+      document.body.classList.remove("pick-animating");
+      pickAnimateTimer = null;
+    }, 260);
+  }
+
+  function beginPickPolling(): void {
     stopPickPolling();
+    pickPollTimer = window.setInterval(() => {
+      void api<string>("get_pending_pick").then((result) => {
+        if (!result) {
+          return;
+        }
 
-    void api("start_screen_pick").then(() => {
-      pickPollTimer = window.setInterval(() => {
-        void api<string>("get_pending_pick").then((result) => {
-          if (!result) {
-            return;
-          }
-
-          stopPickPolling();
-
-          if (result === PICK_STATUS.CANCELLED) {
-            return;
-          }
-
-          if (result === PICK_STATUS.ERROR) {
-            alert("屏幕取色启动失败。建议先检查 Pillow、tkinter 与多显示器取色环境。");
-            return;
-          }
-
-          window.onScreenPick?.(result);
-        });
-      }, 200);
-
-      pickPollTimeout = window.setTimeout(() => {
         stopPickPolling();
-        void api("cancel_screen_pick");
-      }, 30000);
+
+        if (result === PICK_STATUS.CANCELLED) {
+          return;
+        }
+
+        if (result === PICK_STATUS.ERROR) {
+          alert("屏幕取色启动失败。建议先检查 Pillow、tkinter 与多显示器取色环境。");
+          return;
+        }
+
+        window.onScreenPick?.(result);
+      });
+    }, 200);
+
+    pickPollTimeout = window.setTimeout(() => {
+      stopPickPolling();
+      void api("cancel_screen_pick");
+    }, 30000);
+  }
+
+  function startPick(): void {
+    void api("start_screen_pick").then(() => {
+      beginPickPolling();
     });
+  }
+
+  function startHotkeyPickWatcher(): void {
+    if (hotkeyPickWatchTimer !== null) {
+      window.clearInterval(hotkeyPickWatchTimer);
+    }
+    hotkeyPickWatchTimer = window.setInterval(() => {
+      if (pickPollTimer !== null) {
+        return;
+      }
+      void api<boolean>("consume_pick_hotkey_request").then((requested) => {
+        if (requested) {
+          beginPickPolling();
+        }
+      });
+    }, 150);
   }
 
   function bindToolbarButtons(): void {
@@ -786,6 +902,7 @@
   window.requestAnimationFrame(() => {
     syncTopmostState();
     syncPickHotkey();
+    startHotkeyPickWatcher();
     setOKLCH(state.L, state.C, state.H, { deferGradients: true });
     document.body.classList.add("app-ready");
   });
