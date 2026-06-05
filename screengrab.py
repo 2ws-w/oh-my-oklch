@@ -361,10 +361,22 @@ def run():
 
     mag.Paint += on_mag_paint
 
-    # ---- low-level mouse hook (blocks clicks from reaching apps) -----
+    # ---- low-level hooks (blocks picker input from reaching apps) -----
+    WH_KEYBOARD_LL = 13
     WH_MOUSE_LL    = 14
+    WM_KEYDOWN     = 0x0100
+    WM_KEYUP       = 0x0101
     WM_LBUTTONDOWN = 0x0201
     WM_RBUTTONDOWN = 0x0204
+    WM_SYSKEYDOWN  = 0x0104
+    WM_SYSKEYUP    = 0x0105
+    PICKER_KEYS    = {0x1B, 0x10, 0x41, 0x43, 0x25, 0x26, 0x27, 0x28}
+    key_state      = {vk: False for vk in PICKER_KEYS}
+
+    def normalize_vk(vk):
+        if vk in (0xA0, 0xA1):  # VK_LSHIFT / VK_RSHIFT
+            return 0x10
+        return vk
 
     class POINT(ctypes.Structure):
         _fields_ = [
@@ -381,8 +393,16 @@ def run():
             ("dwExtraInfo", ctypes.c_size_t),
         ]
 
-    HookProc = ctypes.WINFUNCTYPE(ctypes.c_void_p, ctypes.c_int,
-                                   ctypes.c_void_p, ctypes.c_void_p)
+    class KBDLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [
+            ("vkCode", ctypes.c_uint32),
+            ("scanCode", ctypes.c_uint32),
+            ("flags", ctypes.c_uint32),
+            ("time", ctypes.c_uint32),
+            ("dwExtraInfo", ctypes.c_size_t),
+        ]
+
+    HookProc = ctypes.WINFUNCTYPE(ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
 
     def mouse_hook(nCode, wParam, lParam):
         if nCode < 0:
@@ -401,9 +421,25 @@ def run():
             return 1
         return ctypes.windll.user32.CallNextHookEx(0, nCode, wParam, lParam)
 
-    hook_cb   = HookProc(mouse_hook)
+    def keyboard_hook(nCode, wParam, lParam):
+        if nCode < 0:
+            return ctypes.windll.user32.CallNextHookEx(0, nCode, wParam, lParam)
+
+        msg = int(wParam)
+        if msg in (WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP):
+            info = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+            vk = normalize_vk(int(info.vkCode))
+            if vk in PICKER_KEYS:
+                key_state[vk] = msg in (WM_KEYDOWN, WM_SYSKEYDOWN)
+                return 1
+        return ctypes.windll.user32.CallNextHookEx(0, nCode, wParam, lParam)
+
+    hook_cb = HookProc(mouse_hook)
     hook_handle = ctypes.windll.user32.SetWindowsHookExW(
         WH_MOUSE_LL, hook_cb, 0, 0)
+    key_hook_cb = HookProc(keyboard_hook)
+    key_hook_handle = ctypes.windll.user32.SetWindowsHookExW(
+        WH_KEYBOARD_LL, key_hook_cb, 0, 0)
 
     # ---- timer: cursor tracking + keyboard polling -------------------
     timer = Timer()
@@ -416,16 +452,16 @@ def run():
         ESC = 0x1B; SHIFT = 0x10; CKEY = 0x43; AKEY = 0x41
         LEFT = 0x25; UP = 0x26; RIGHT = 0x27; DOWN = 0x28
 
-        if ctypes.windll.user32.GetAsyncKeyState(ESC) & 0x8000:
+        if key_state[ESC]:
             cleanup(); return
-        if ctypes.windll.user32.GetAsyncKeyState(SHIFT) & 0x8000:
+        if key_state[SHIFT]:
             if not getattr(on_tick, "_shift_dn", False):
                 mode[0] = (mode[0] + 1) % len(MODES)
                 mag.Invalidate()
             on_tick._shift_dn = True
         else:
             on_tick._shift_dn = False
-        if ctypes.windll.user32.GetAsyncKeyState(CKEY) & 0x8000:
+        if key_state[CKEY]:
             if not getattr(on_tick, "_c_dn", False):
                 r, g, b = last_rgb[0]
                 pyperclip.copy(_display(MODES[mode[0]], r, g, b)[1])
@@ -435,7 +471,7 @@ def run():
             on_tick._c_dn = True
         else:
             on_tick._c_dn = False
-        if ctypes.windll.user32.GetAsyncKeyState(AKEY) & 0x8000:
+        if key_state[AKEY]:
             if not getattr(on_tick, "_a_dn", False):
                 sample_mode[0] = (sample_mode[0] + 1) % len(SAMPLE_MODES)
                 mag.Invalidate()
@@ -450,7 +486,7 @@ def run():
             (UP, "_up_dn", 0, -1),
             (DOWN, "_down_dn", 0, 1),
         ):
-            if ctypes.windll.user32.GetAsyncKeyState(key) & 0x8000:
+            if key_state[key]:
                 if not getattr(on_tick, attr, False):
                     move_pick(dx, dy)
                     key_repeat[attr] = now + KEY_REPEAT_DELAY
@@ -475,6 +511,8 @@ def run():
     # ---- cleanup ------------------------------------------------------
     def cleanup():
         try: ctypes.windll.user32.UnhookWindowsHookEx(hook_handle)
+        except: pass
+        try: ctypes.windll.user32.UnhookWindowsHookEx(key_hook_handle)
         except: pass
         try: timer.Stop(); timer.Dispose()
         except: pass
