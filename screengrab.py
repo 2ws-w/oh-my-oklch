@@ -1,6 +1,8 @@
 """Screen colour picker — pythonnet / WinForms frozen overlay + hook."""
 
 import atexit
+import colorsys
+import os
 import subprocess
 import sys
 import threading
@@ -563,6 +565,16 @@ _HELPER_PROCESS = None
 
 def _spawn_picker_process():
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if getattr(sys, "frozen", False):
+        return subprocess.Popen(
+            [sys.executable, "--picker-helper"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            bufsize=1,
+            creationflags=creationflags,
+        )
     return subprocess.Popen(
         [sys.executable, "-u", "-c", _PICKER_SCRIPT],
         stdin=subprocess.PIPE,
@@ -624,18 +636,54 @@ def cancel_screen_pick():
 
 def _request_pick() -> str:
     process = _ensure_picker_process()
-    if not process.stdin or not process.stdout:
-        return PICK_ERROR
-    try:
-        process.stdin.write("PICK\n")
-        process.stdin.flush()
-        result = process.stdout.readline()
-        if not result:
-            return PICK_CANCELLED if process.poll() is not None else PICK_ERROR
-        return result.strip()
-    except Exception:
-        _stop_picker_process()
-        return PICK_ERROR
+    if process and process.stdin and process.stdout:
+        try:
+            process.stdin.write("PICK\n")
+            process.stdin.flush()
+            result = process.stdout.readline()
+            if not result:
+                return PICK_CANCELLED if process.poll() is not None else PICK_ERROR
+            return result.strip()
+        except Exception:
+            _stop_picker_process()
+            if not getattr(sys, "frozen", False):
+                return PICK_ERROR
+
+    if getattr(sys, "frozen", False):
+        import tempfile
+        tmp = tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".txt")
+        tmp.close()
+        env = os.environ.copy()
+        env["OH_MY_OKLCH_RESULT_FILE"] = tmp.name
+        p = subprocess.Popen(
+            [sys.executable, "--picker-subprocess", tmp.name],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        try:
+            p.wait(timeout=30)
+            with open(tmp.name, "r") as f:
+                result = f.read().strip()
+            try:
+                os.unlink(tmp.name)
+            except Exception:
+                pass
+            return result if result else PICK_CANCELLED
+        except Exception:
+            try:
+                os.unlink(tmp.name)
+            except Exception:
+                pass
+            try:
+                p.terminate()
+            except Exception:
+                pass
+            return PICK_ERROR
+
+    return PICK_ERROR
 
 
 def pick_screen_color() -> str:

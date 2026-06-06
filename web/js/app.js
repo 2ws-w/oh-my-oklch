@@ -46,6 +46,8 @@
         lockH: false,
     };
     let currentPickHotkey = "Ctrl+1";
+    let currentAccentColor = "#ae5fd2";
+    let currentDefaultLayout = "high";
     function getColorMath() {
         if (!window.OKLCH) {
             throw new Error("OKLCH runtime is not loaded.");
@@ -373,6 +375,50 @@
         void api("get_pick_hotkey").then((hotkey) => {
             updateSettingsButton(hotkey);
         });
+    }
+    function applyAccentColor(hex) {
+        currentAccentColor = hex;
+        const r = parseInt(hex.slice(1, 3), 16);
+        const g = parseInt(hex.slice(3, 5), 16);
+        const b = parseInt(hex.slice(5, 7), 16);
+        document.documentElement.style.setProperty("--accent", hex);
+        document.documentElement.style.setProperty("--accent-r", String(r));
+        document.documentElement.style.setProperty("--accent-g", String(g));
+        document.documentElement.style.setProperty("--accent-b", String(b));
+        // Adaptive text color based on perceived brightness
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        const isLight = lum > 140;
+        const textColor = isLight ? "#201b27" : "#ffffff";
+        document.documentElement.style.setProperty("--accent-text", textColor);
+        document.documentElement.style.setProperty("--accent-icon-filter", isLight ? "none" : "brightness(0) invert(1)");
+        // Title color: darken accent if too light against bg
+        const titleR = isLight ? Math.round(r * 0.55) : r;
+        const titleG = isLight ? Math.round(g * 0.55) : g;
+        const titleB = isLight ? Math.round(b * 0.55) : b;
+        const titleColor = `#${titleR.toString(16).padStart(2, "0")}${titleG.toString(16).padStart(2, "0")}${titleB.toString(16).padStart(2, "0")}`;
+        document.documentElement.style.setProperty("--accent-title", titleColor);
+        // Lighter variant
+        const lr = Math.min(255, r + 28);
+        const lg2 = Math.min(255, g + 27);
+        const lb = Math.min(255, b + 4);
+        const accent2 = `#${lr.toString(16).padStart(2, "0")}${lg2.toString(16).padStart(2, "0")}${lb.toString(16).padStart(2, "0")}`;
+        document.documentElement.style.setProperty("--accent-2", accent2);
+        document.documentElement.style.setProperty("--accent-2-r", String(lr));
+        document.documentElement.style.setProperty("--accent-2-g", String(lg2));
+        document.documentElement.style.setProperty("--accent-2-b", String(lb));
+    }
+    function applyDefaultLayout(layoutName) {
+        const mode = LAYOUT_MODES.find((m) => m === `layout-${layoutName}`);
+        if (!mode)
+            return;
+        LAYOUT_MODES.forEach((m) => document.body.classList.toggle(m, m === mode));
+        setActiveView(getViewKeyForMode(mode), { instant: true });
+        layoutCycleIndex = LAYOUT_CYCLE.indexOf(mode);
+        if (layoutNum) {
+            layoutNum.textContent = LAYOUT_NUMERALS[mode];
+        }
+        if (layoutBtn)
+            layoutBtn.classList.add("active");
     }
     function refreshUIDeferred() {
         updateSwatch();
@@ -787,21 +833,72 @@
                 startPick();
             });
         }
+        // ── settings modal ──────────────────────────────────
+        const settingsOverlay = document.getElementById("settings-overlay");
+        const settingsInput = document.getElementById("settings-input");
+        const settingsLayout = document.getElementById("settings-layout");
+        const settingsAccent = document.getElementById("settings-accent");
+        const settingsSave = document.getElementById("settings-save");
+        const settingsCancel = document.getElementById("settings-cancel");
+        function openSettings() {
+            if (!settingsOverlay)
+                return;
+            if (settingsInput)
+                settingsInput.value = currentPickHotkey || "";
+            if (settingsLayout)
+                settingsLayout.value = currentDefaultLayout;
+            if (settingsAccent)
+                settingsAccent.value = currentAccentColor;
+            settingsOverlay.hidden = false;
+            if (settingsInput)
+                settingsInput.focus();
+        }
+        function closeSettings() {
+            if (settingsOverlay)
+                settingsOverlay.hidden = true;
+        }
+        function saveSettings() {
+            const hotkey = settingsInput?.value.trim() ?? "";
+            const layout = settingsLayout?.value ?? "high";
+            const accent = settingsAccent?.value ?? currentAccentColor;
+            // Save hotkey
+            void api("set_pick_hotkey", hotkey)
+                .then((applied) => {
+                updateSettingsButton(applied);
+            })
+                .catch((error) => {
+                alert(error instanceof Error ? error.message : "热键设置失败。");
+            });
+            // Save layout & accent via set_setting
+            currentDefaultLayout = layout;
+            void api("set_setting", "default_layout", layout);
+            void api("set_setting", "accent_color", accent);
+            // Apply immediately
+            applyAccentColor(accent);
+            closeSettings();
+        }
         if (settingsButton) {
             settingsButton.addEventListener("click", (event) => {
                 event.stopPropagation();
-                const input = window.prompt("输入全局取色热键，例如 Ctrl+1、Ctrl+Shift+C。留空可关闭全局热键。", currentPickHotkey || "");
-                if (input === null) {
-                    return;
-                }
-                void api("set_pick_hotkey", input)
-                    .then((hotkey) => {
-                    updateSettingsButton(hotkey);
-                })
-                    .catch((error) => {
-                    const message = error instanceof Error ? error.message : "热键设置失败。";
-                    alert(message);
-                });
+                openSettings();
+            });
+        }
+        if (settingsSave)
+            settingsSave.addEventListener("click", saveSettings);
+        if (settingsCancel)
+            settingsCancel.addEventListener("click", closeSettings);
+        if (settingsOverlay) {
+            settingsOverlay.addEventListener("click", (event) => {
+                if (event.target === settingsOverlay)
+                    closeSettings();
+            });
+        }
+        if (settingsInput) {
+            settingsInput.addEventListener("keydown", (event) => {
+                if (event.key === "Enter")
+                    saveSettings();
+                if (event.key === "Escape")
+                    closeSettings();
             });
         }
         queryAll(".slider-lock[data-axis]").forEach((button) => {
@@ -895,20 +992,42 @@
         });
     }
     window.requestAnimationFrame(() => {
+        // Default to high, then load saved preferences
         setLayoutMode("layout-high");
         setActiveView("regular", { instant: true });
         syncTopmostState();
         syncPickHotkey();
         startHotkeyPickWatcher();
         setOKLCH(state.L, state.C, state.H, { deferGradients: true });
-        // Adjust size while boot-shell still covers, then reveal
-        void api("set_window_size", window.innerWidth, LAYOUT_HEIGHTS["layout-high"]);
-        // Delay reveal to let resize settle
-        setTimeout(() => {
-            document.body.classList.add("app-ready");
-            // Second pass in case bridge was slow
+        // Load settings; reveal only after layout + accent applied
+        void api("get_all_settings").then((raw) => {
+            if (raw) {
+                try {
+                    const settings = JSON.parse(raw);
+                    if (settings["default_layout"]) {
+                        currentDefaultLayout = settings["default_layout"];
+                        applyDefaultLayout(settings["default_layout"]);
+                    }
+                    if (settings["accent_color"]) {
+                        applyAccentColor(settings["accent_color"]);
+                    }
+                }
+                catch { /* ignore */ }
+            }
+            // Now that layout is settled, set correct size
+            const mode = getLayoutMode();
+            void api("set_window_size", window.innerWidth, LAYOUT_HEIGHTS[mode]);
+            // Reveal
+            setTimeout(() => {
+                document.body.classList.add("app-ready");
+            }, 60);
+        }).catch(() => {
+            // Fallback: reveal with high layout
             void api("set_window_size", window.innerWidth, LAYOUT_HEIGHTS["layout-high"]);
-        }, 120);
+            setTimeout(() => {
+                document.body.classList.add("app-ready");
+            }, 60);
+        });
     });
     window.addEventListener("resize", handleViewportResize);
     // ── layout toggle button ──────────────────────────────────
@@ -929,6 +1048,8 @@
             if (layoutNum) {
                 layoutNum.textContent = LAYOUT_NUMERALS[mode];
             }
+            if (layoutBtn)
+                layoutBtn.classList.add("active");
             // Delay resize to avoid jank with CSS transitions
             window.requestAnimationFrame(() => {
                 void api("set_window_size", window.innerWidth, height);

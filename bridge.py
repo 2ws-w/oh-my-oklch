@@ -264,6 +264,22 @@ class Bridge:
     def set_window(self, window):
         self._window = window
         self._on_top_state = getattr(window, "on_top", True)
+        # Set app icon
+        try:
+            icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "icons", "app.ico")
+            if os.path.exists(icon_path) and window and getattr(window, "native", None):
+                native = window.native
+                hwnd = int(native.Handle.ToInt64())
+                WM_SETICON = 0x0080
+                ICON_SMALL = 0
+                ICON_BIG = 1
+                hicon = ctypes.windll.user32.LoadImageW(None, icon_path, 1, 32, 32, 0x00000010)
+                if hicon:
+                    ctypes.windll.user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon)
+                    ctypes.windll.user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon)
+        except Exception:
+            pass
+
         if self._picker_prewarmed:
             return
         self._picker_prewarmed = True
@@ -386,6 +402,17 @@ class Bridge:
 
     def get_pick_hotkey(self) -> str:
         return self._settings.get("pick_hotkey", "")
+
+    def get_setting(self, key: str, default: str = "") -> str:
+        return self._settings.get(key, default)
+
+    def set_setting(self, key: str, value: str):
+        self._settings[key] = value
+        self._save_settings()
+
+    def get_all_settings(self) -> str:
+        import json
+        return json.dumps(self._settings, ensure_ascii=False)
 
     def get_initial_window_size(self):
         width, height = self._sanitize_window_size(
