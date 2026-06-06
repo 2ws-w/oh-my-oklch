@@ -20,9 +20,11 @@ clr.AddReference("System")
 from System import Action
 
 DEFAULT_WINDOW_WIDTH = 360
-DEFAULT_WINDOW_HEIGHT = 660
-MIN_WINDOW_WIDTH = 240
-MIN_WINDOW_HEIGHT = 248
+DEFAULT_WINDOW_HEIGHT = 550
+MIN_WINDOW_WIDTH = 285
+MIN_WINDOW_HEIGHT = 230
+MAX_WINDOW_WIDTH = 500
+MAX_WINDOW_HEIGHT = 750
 
 
 def _to_json(obj) -> str:
@@ -237,8 +239,8 @@ class Bridge:
             width = DEFAULT_WINDOW_WIDTH
             height = DEFAULT_WINDOW_HEIGHT
 
-        width = max(MIN_WINDOW_WIDTH, min(1200, width))
-        height = max(MIN_WINDOW_HEIGHT, min(1400, height))
+        width = max(MIN_WINDOW_WIDTH, min(MAX_WINDOW_WIDTH, width))
+        height = max(MIN_WINDOW_HEIGHT, min(MAX_WINDOW_HEIGHT, height))
         return width, height
 
     def _invoke_window_action(self, callback):
@@ -516,6 +518,34 @@ class Bridge:
         if self._window:
             self._window.minimize()
 
+    def set_window_size(self, width: int, height: int):
+        """Resize the window to (width, height) in CSS pixels."""
+        w, h = self._sanitize_window_size(width, height)
+        if not self._window:
+            return
+        native = getattr(self._window, "native", None)
+        try:
+            hwnd = int(native.Handle.ToInt64()) if native else None
+        except Exception:
+            hwnd = None
+        if hwnd:
+            # Compensate DPI: SetWindowPos uses physical pixels, JS uses CSS pixels
+            try:
+                dpi = ctypes.windll.user32.GetDpiForWindow(hwnd)
+                scale = dpi / 96.0
+                w = int(w * scale)
+                h = int(h * scale)
+            except Exception:
+                pass
+
+            SWP_NOACTIVATE = 0x0010
+            SWP_NOMOVE = 0x0002
+            ctypes.windll.user32.SetWindowPos(
+                hwnd, 0, 0, 0, w, h, SWP_NOACTIVATE | SWP_NOMOVE)
+        else:
+            self._window.resize(w, h)
+        self.save_window_size(width, height)
+
     def start_window_drag(self):
         """Begin a window drag from a custom title bar (mousedown).
         Must be dispatched on the native UI thread."""
@@ -561,6 +591,31 @@ class Bridge:
         def _resize():
             ctypes.windll.user32.ReleaseCapture()
             ctypes.windll.user32.SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTBOTTOMRIGHT, 0)
+
+        if native is not None and native.InvokeRequired:
+            native.Invoke(Action(_resize))
+        else:
+            _resize()
+
+    def start_window_resize_width(self):
+        """Begin a right-edge (width-only) window resize from a custom handle."""
+        native = None
+        hwnd = None
+        if self._window and getattr(self._window, "native", None):
+            try:
+                native = self._window.native
+                hwnd = int(native.Handle.ToInt64())
+            except Exception:
+                pass
+        if not hwnd:
+            return
+
+        WM_NCLBUTTONDOWN = 0x00A1
+        HTRIGHT = 11
+
+        def _resize():
+            ctypes.windll.user32.ReleaseCapture()
+            ctypes.windll.user32.SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTRIGHT, 0)
 
         if native is not None and native.InvokeRequired:
             native.Invoke(Action(_resize))

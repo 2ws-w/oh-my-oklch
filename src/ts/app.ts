@@ -7,27 +7,20 @@
 ((): void => {
   "use strict";
 
-  const LAYOUT_MODES = ["layout-full", "layout-compact", "layout-bridge", "layout-minimal"] as const;
+  const LAYOUT_MODES = ["layout-high", "layout-mid", "layout-low"] as const;
   type LayoutMode = (typeof LAYOUT_MODES)[number];
   const VIEW_KEYS = ["minimal", "bridge", "regular"] as const;
   type ViewKey = (typeof VIEW_KEYS)[number];
-  const LAYOUT_FIT_SLOP: Record<LayoutMode, number> = {
-    "layout-full": 24,
-    "layout-compact": 64,
-    "layout-bridge": 32,
-    "layout-minimal": 0,
+  const LAYOUT_HEIGHTS: Record<LayoutMode, number> = {
+    "layout-high": 580,
+    "layout-mid": 408,
+    "layout-low": 230,
   };
-  const LAYOUT_SAFE_RESERVE: Record<LayoutMode, number> = {
-    "layout-full": 0,
-    "layout-compact": 6,
-    "layout-bridge": 14,
-    "layout-minimal": 0,
+  const LAYOUT_VIEWS: Record<LayoutMode, ViewKey> = {
+    "layout-high": "regular",
+    "layout-mid": "bridge",
+    "layout-low": "minimal",
   };
-  const MINIMAL_BASE_HEIGHT = 240;
-  const BRIDGE_ENTRY_HEIGHT = 312;
-  const COMPACT_ENTRY_HEIGHT = 460;
-  const FULL_ENTRY_HEIGHT = 580;
-  const FULL_READY_HEIGHT = 760;
   const AXES: Axis[] = ["L", "C", "H"];
   const RANGES: Record<Axis, [number, number]> = { L: [0, 1], C: [0, 0.47], H: [0, 360] };
   const STEPS: Record<Axis, number> = { L: 0.001, C: 0.001, H: 0.01 };
@@ -151,22 +144,15 @@
         return mode;
       }
     }
-
-    return "layout-full";
+    return "layout-high";
   }
 
   function isMinimalLayout(): boolean {
-    return getLayoutMode() === "layout-minimal";
+    return getLayoutMode() === "layout-low";
   }
 
   function getViewKeyForMode(mode: LayoutMode): ViewKey {
-    if (mode === "layout-minimal") {
-      return "minimal";
-    }
-    if (mode === "layout-bridge") {
-      return "bridge";
-    }
-    return "regular";
+    return LAYOUT_VIEWS[mode];
   }
 
   function setActiveView(view: ViewKey, options?: { instant?: boolean }): void {
@@ -244,162 +230,16 @@
     });
   }
 
-  function updateMinimalTransitionState(height: number): void {
-    const progress = clamp01((height - MINIMAL_BASE_HEIGHT) / Math.max(1, BRIDGE_ENTRY_HEIGHT - MINIMAL_BASE_HEIGHT));
-    const eased = 1 - Math.pow(1 - progress, 1.35);
-
-    document.documentElement.style.setProperty("--minimal-grow-progress", eased.toFixed(3));
-    document.documentElement.style.setProperty("--minimal-slider-min-height", `${lerp(38, 54, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--minimal-slider-padding-y", `${lerp(7, 10, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--minimal-slider-padding-x", `${lerp(10, 11, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--minimal-track-height", `${lerp(22, 24, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--minimal-input-width", `${lerp(42, 46, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--minimal-swatch-min-height", `${lerp(42, 66, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--minimal-swatch-padding", `${lerp(6, 8, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--minimal-preview-height", `${lerp(28, 46, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--minimal-preview-radius", `${lerp(10, 12, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--minimal-overlay-font-size", `${lerp(10, 11, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--minimal-panel-gap", `${lerp(8, 10, eased).toFixed(2)}px`);
-
-    document.body.classList.remove("minimal-grow");
-    document.body.classList.remove("minimal-restored");
-  }
-
-  function updateBridgeTransitionState(height: number): void {
-    const progress = clamp01((height - BRIDGE_ENTRY_HEIGHT) / Math.max(1, COMPACT_ENTRY_HEIGHT - BRIDGE_ENTRY_HEIGHT));
-    const eased = 1 - Math.pow(1 - progress, 1.2);
-
-    document.documentElement.style.setProperty("--bridge-grow-progress", eased.toFixed(3));
-    document.documentElement.style.setProperty("--bridge-app-gap", `${lerp(6, 12, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-card-padding", `${lerp(8, 14, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-slider-gap", `${lerp(5, 12, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-slider-row-gap", `${lerp(5, 10, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-slider-min-height", `${lerp(72, 108, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-title-size", `${lerp(10, 12, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-lock-size", `${lerp(20, 24, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-input-width", `${lerp(54, 70, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-input-font-size", `${lerp(9, 11, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-track-height", `${lerp(22, 30, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-swatch-gap", `${lerp(5, 10, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-swatch-min-height", `${lerp(96, 132, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-swatch-padding", `${lerp(8, 14, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-preview-width", `${lerp(78, 108, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-preview-min-height", `${lerp(74, 98, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-preview-radius", `${lerp(12, 16, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-meta-gap", `${lerp(2, 5, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-hex-font-size", `${lerp(10, 12, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--bridge-meta-font-size", `${lerp(9, 10, eased).toFixed(2)}px`);
-  }
-
-  function updateFullTransitionState(height: number): void {
-    const isFull = getLayoutMode() === "layout-full";
-    if (!isFull) {
-      document.body.classList.remove("full-lean");
-      document.documentElement.style.setProperty("--full-lean-progress", "0");
-      document.documentElement.style.setProperty("--full-lean-app-padding", "10px");
-      document.documentElement.style.setProperty("--full-lean-app-gap", "10px");
-      document.documentElement.style.setProperty("--full-lean-card-padding", "12px");
-      document.documentElement.style.setProperty("--full-lean-track-height", "30px");
-      document.documentElement.style.setProperty("--full-lean-swatch-gap", "10px");
-      document.documentElement.style.setProperty("--full-lean-preview-width", "92px");
-      document.documentElement.style.setProperty("--full-lean-preview-min-height", "72px");
-      document.documentElement.style.setProperty("--full-lean-preview-radius", "14px");
-      document.documentElement.style.setProperty("--full-lean-meta-gap", "4px");
-      return;
-    }
-
-    const progress = clamp01((height - FULL_ENTRY_HEIGHT) / Math.max(1, FULL_READY_HEIGHT - FULL_ENTRY_HEIGHT));
-    const eased = 1 - Math.pow(1 - progress, 1.25);
-    document.documentElement.style.setProperty("--full-lean-progress", eased.toFixed(3));
-    document.documentElement.style.setProperty("--full-lean-app-padding", `${lerp(10, 11.5, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--full-lean-app-gap", `${lerp(10, 11, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--full-lean-card-padding", `${lerp(12, 13.5, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--full-lean-track-height", `${lerp(30, 33, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--full-lean-swatch-gap", `${lerp(10, 11, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--full-lean-preview-width", `${lerp(92, 102, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--full-lean-preview-min-height", `${lerp(72, 90, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--full-lean-preview-radius", `${lerp(14, 16, eased).toFixed(2)}px`);
-    document.documentElement.style.setProperty("--full-lean-meta-gap", `${lerp(4, 5, eased).toFixed(2)}px`);
-
-    const canShowExpandedFull =
-      height >= FULL_READY_HEIGHT && layoutModeFits("layout-full", height, { forceFullLean: false });
-    document.body.classList.toggle("full-lean", !canShowExpandedFull);
-  }
-
-  function setAdaptiveFillVars(
-    prefix: "minimal" | "bridge",
-    sliderExtra: number,
-    swatchExtra: number,
-    previewExtra: number,
-  ): void {
-    document.documentElement.style.setProperty(`--${prefix}-slider-fill-extra`, `${Math.max(0, sliderExtra).toFixed(2)}px`);
-    document.documentElement.style.setProperty(`--${prefix}-swatch-fill-extra`, `${Math.max(0, swatchExtra).toFixed(2)}px`);
-    document.documentElement.style.setProperty(`--${prefix}-preview-fill-extra`, `${Math.max(0, previewExtra).toFixed(2)}px`);
-  }
-
-  function resetAdaptiveFillVars(): void {
-    setAdaptiveFillVars("minimal", 0, 0, 0);
-    setAdaptiveFillVars("bridge", 0, 0, 0);
-  }
-
-  function syncAdaptiveFillSpace(): void {
-    resetAdaptiveFillVars();
-
-    if (!panelStage) {
-      return;
-    }
-
-    const activeView = panelViews.find((node) => node.dataset.view === activeViewKey);
-    const activeGrid = activeView ? query<HTMLElement>(".panel-grid", activeView) : null;
-
-    if (!activeGrid) {
-      return;
-    }
-
-    const slack = Math.max(0, panelStage.clientHeight - activeGrid.scrollHeight - 2);
-    if (slack <= 0) {
-      return;
-    }
-
-    const mode = getLayoutMode();
-    if (mode === "layout-minimal") {
-      const sliderExtra = slack * 0.21;
-      const swatchExtra = slack - sliderExtra * 3;
-      const previewExtra = swatchExtra * 0.72;
-      setAdaptiveFillVars("minimal", sliderExtra, swatchExtra, previewExtra);
-      return;
-    }
-
-    if (mode === "layout-bridge") {
-      const sliderExtra = slack * 0.2;
-      const swatchExtra = slack - sliderExtra * 3;
-      const previewExtra = swatchExtra * 0.6;
-      setAdaptiveFillVars("bridge", sliderExtra, swatchExtra, previewExtra);
-      return;
-    }
-
-  }
-
   function formatMinimalAxisValue(axis: Axis, value: number): string {
     if (axis === "H") {
       return String(Math.round(sanitizeAxisValue(axis, value)));
     }
 
-    return String(Math.round(sanitizeAxisValue(axis, value) * 100));
+    return sanitizeAxisValue(axis, value).toFixed(2);
   }
 
   function parseDisplayedAxisValue(axis: Axis, text: string): number {
-    const numeric = evaluateExpr(text);
-
-    if (!isMinimalLayout()) {
-      return numeric;
-    }
-
-    if (axis === "H") {
-      return numeric;
-    }
-
-    return numeric / 100;
+    return evaluateExpr(text);
   }
 
   function formatOklch(): string {
@@ -414,7 +254,7 @@
   }
 
   function formatMinimalSwatchOverlay(): string {
-    return `oklch(${Math.round(state.L * 100)}, ${Math.round(state.C * 100)}, ${Math.round(state.H)})`;
+    return `oklch(${state.L.toFixed(2)}, ${state.C.toFixed(2)}, ${Math.round(state.H)})`;
   }
 
   function formatPercent(value: number): string {
@@ -481,6 +321,12 @@
     queryAll<HTMLElement>(".current-preview").forEach((preview) => {
       preview.style.backgroundColor = state.hex;
       preview.dataset.oklchOverlay = formatMinimalSwatchOverlay();
+      // Adaptive overlay color based on lightness
+      const isDark = state.L <= 0.55;
+      preview.style.setProperty("--overlay-color", isDark ? "rgba(255,255,255,0.9)" : "rgba(32,27,39,0.9)");
+      preview.style.setProperty("--overlay-shadow", isDark
+        ? "0 1px 0 rgba(0,0,0,0.3), 0 0 10px rgba(0,0,0,0.2)"
+        : "0 1px 0 rgba(255,255,255,0.45), 0 0 10px rgba(255,255,255,0.25)");
     });
 
     queryAll<HTMLElement>(".swatch-oklch-value").forEach((node) => {
@@ -608,72 +454,6 @@
 
     updateLockButtons();
     scheduleGradientRender();
-  }
-
-  function layoutModeFits(
-    mode: LayoutMode,
-    height: number = window.innerHeight,
-    options?: { forceFullLean?: boolean },
-  ): boolean {
-    if (!appRoot) {
-      return true;
-    }
-
-    const previousMode = getLayoutMode();
-    const previousView = activeViewKey;
-    const previousFullLean = document.body.classList.contains("full-lean");
-
-    document.body.classList.add("measuring-layout");
-    setLayoutMode(mode);
-    if (mode === "layout-full") {
-      const useLean = options?.forceFullLean ?? height < FULL_READY_HEIGHT;
-      document.body.classList.toggle("full-lean", useLean);
-    } else {
-      document.body.classList.remove("full-lean");
-    }
-    setActiveView(getViewKeyForMode(mode), { instant: true });
-    const fits = appRoot.scrollHeight + LAYOUT_SAFE_RESERVE[mode] <= height + LAYOUT_FIT_SLOP[mode];
-    setLayoutMode(previousMode);
-    document.body.classList.toggle("full-lean", previousFullLean);
-    setActiveView(previousView, { instant: true });
-    document.body.classList.remove("measuring-layout");
-    return fits;
-  }
-
-  function applyViewportSizing(): void {
-    const height = window.innerHeight;
-    const previousMode = getLayoutMode();
-    let nextMode: LayoutMode;
-
-    updateMinimalTransitionState(height);
-    updateBridgeTransitionState(height);
-
-    if (height < BRIDGE_ENTRY_HEIGHT) {
-      nextMode = "layout-minimal";
-    } else if (height < COMPACT_ENTRY_HEIGHT) {
-      nextMode = layoutModeFits("layout-bridge") ? "layout-bridge" : "layout-minimal";
-    } else if (height < FULL_ENTRY_HEIGHT) {
-      nextMode = layoutModeFits("layout-compact", height) ? "layout-compact" : "layout-bridge";
-    } else if (layoutModeFits("layout-full", height, { forceFullLean: true })) {
-      nextMode = "layout-full";
-    } else if (layoutModeFits("layout-compact", height)) {
-      nextMode = "layout-compact";
-    } else if (layoutModeFits("layout-bridge", height)) {
-      nextMode = "layout-bridge";
-    } else {
-      nextMode = "layout-minimal";
-    }
-
-    setLayoutMode(nextMode);
-    updateFullTransitionState(height);
-    setActiveView(getViewKeyForMode(nextMode));
-    syncAdaptiveFillSpace();
-
-    if (previousMode !== nextMode) {
-      AXES.forEach((axis) => {
-        updateSliderUI(axis);
-      });
-    }
   }
 
   function setOKLCH(
@@ -1071,8 +851,6 @@
   let hotkeyPickWatchTimer: number | null = null;
   let pickAnimateTimer: number | null = null;
   let saveWindowSizeTimer: number | null = null;
-  let windowResizeFrame: number | null = null;
-  let layoutResizeClassTimer: number | null = null;
 
   function stopPickPolling(): void {
     if (pickPollTimer !== null) {
@@ -1110,24 +888,7 @@
   }
 
   function handleViewportResize(): void {
-    document.body.classList.add("resizing-layout");
-    if (layoutResizeClassTimer !== null) {
-      window.clearTimeout(layoutResizeClassTimer);
-    }
-    layoutResizeClassTimer = window.setTimeout(() => {
-      document.body.classList.remove("resizing-layout");
-      layoutResizeClassTimer = null;
-    }, 140);
-
-    applyViewportSizing();
-    if (windowResizeFrame !== null) {
-      window.cancelAnimationFrame(windowResizeFrame);
-    }
-    windowResizeFrame = window.requestAnimationFrame(() => {
-      windowResizeFrame = null;
-      syncAdaptiveFillSpace();
-      scheduleGradientRender();
-    });
+    scheduleGradientRender();
     persistWindowSize();
   }
 
@@ -1275,13 +1036,35 @@
       return;
     }
 
+    let dragging = false;
+    let startX = 0;
+    let startW = 0;
+
     resizeHandle.addEventListener("pointerdown", (event: PointerEvent) => {
       if (event.pointerType === "mouse" && event.button !== 0) {
         return;
       }
       event.preventDefault();
-      event.stopPropagation();
-      void api("start_window_resize");
+      dragging = true;
+      startX = event.clientX;
+      startW = window.innerWidth;
+      resizeHandle.setPointerCapture(event.pointerId);
+    });
+
+    window.addEventListener("pointermove", (event: PointerEvent) => {
+      if (!dragging) return;
+      const delta = event.clientX - startX;
+      let newW = Math.round(startW + delta);
+      newW = Math.max(285, Math.min(500, newW));
+      const mode = getLayoutMode();
+      void api("set_window_size", newW, LAYOUT_HEIGHTS[mode]);
+    });
+
+    window.addEventListener("pointerup", () => {
+      if (dragging) {
+        dragging = false;
+        persistWindowSize();
+      }
     });
   }
 
@@ -1310,16 +1093,48 @@
   }
 
   window.requestAnimationFrame(() => {
-    applyViewportSizing();
-    syncAdaptiveFillSpace();
+    setLayoutMode("layout-high");
+    setActiveView("regular", { instant: true });
     syncTopmostState();
     syncPickHotkey();
     startHotkeyPickWatcher();
     setOKLCH(state.L, state.C, state.H, { deferGradients: true });
-    document.body.classList.add("app-ready");
+    // Adjust size while boot-shell still covers, then reveal
+    void api("set_window_size", window.innerWidth, LAYOUT_HEIGHTS["layout-high"]);
+    // Delay reveal to let resize settle
+    setTimeout(() => {
+      document.body.classList.add("app-ready");
+      // Second pass in case bridge was slow
+      void api("set_window_size", window.innerWidth, LAYOUT_HEIGHTS["layout-high"]);
+    }, 120);
   });
 
   window.addEventListener("resize", handleViewportResize);
+
+  // ── layout toggle button ──────────────────────────────────
+  const LAYOUT_CYCLE: LayoutMode[] = ["layout-low", "layout-mid", "layout-high"];
+  const LAYOUT_NUMERALS: Record<string, string> = { "layout-low": "Ⅰ", "layout-mid": "Ⅱ", "layout-high": "Ⅲ" };
+  let layoutCycleIndex = 2;
+  const layoutBtn = document.getElementById("btn-layout");
+  const layoutNum = layoutBtn?.querySelector<HTMLElement>(".layout-num") ?? null;
+  if (layoutBtn) {
+    layoutBtn.addEventListener("click", () => {
+      layoutCycleIndex = (layoutCycleIndex + 1) % LAYOUT_CYCLE.length;
+      const mode = LAYOUT_CYCLE[layoutCycleIndex];
+      const height = LAYOUT_HEIGHTS[mode];
+      LAYOUT_MODES.forEach((m) => document.body.classList.toggle(m, m === mode));
+      setActiveView(getViewKeyForMode(mode), { instant: true });
+      AXES.forEach((axis) => updateSliderUI(axis));
+      scheduleGradientRender();
+      if (layoutNum) {
+        layoutNum.textContent = LAYOUT_NUMERALS[mode];
+      }
+      // Delay resize to avoid jank with CSS transitions
+      window.requestAnimationFrame(() => {
+        void api("set_window_size", window.innerWidth, height);
+      });
+    });
+  }
 
   console.log("[oh-my-oklch] ready (TypeScript color runtime)");
 })();

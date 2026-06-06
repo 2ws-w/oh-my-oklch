@@ -88,18 +88,22 @@
     <div class="title-main">
       <h1>oh-my-oklch</h1>
       <div class="help-popover">
-        <button type="button" class="help-trigger">i</button>
+        <button type="button" class="help-trigger" tabindex="-1">i</button>
         <div class="help-tooltip" role="tooltip"></div>
       </div>
     </div>
     <div class="window-actions">
-      <button id="btn-toggle-topmost" title="切换置顶">
+      <button id="btn-layout" title="切换布局" tabindex="-1" class="active" style="gap:3px;width:auto;padding:2px 6px;font-family:var(--font-mono);font-size:12px;font-weight:700;color:#201b27;align-items:center;line-height:1;">
+          <img class="icon" src="icons/layout-icon.svg" alt="" style="width:11px;height:11px;" />
+          <span class="layout-num" style="display:inline-block;width:14px;text-align:center;">Ⅲ</span>
+        </button>
+      <button id="btn-toggle-topmost" title="切换置顶" tabindex="-1">
         <img class="icon" src="icons/pin.svg" alt="置顶" />
       </button>
-      <button id="btn-min" title="最小化">
+      <button id="btn-min" title="最小化" tabindex="-1">
         <img class="icon" src="icons/minimize.svg" alt="最小化" />
       </button>
-      <button id="btn-close" title="关闭">
+      <button id="btn-close" title="关闭" tabindex="-1">
         <img class="icon" src="icons/close.svg" alt="关闭" />
       </button>
     </div>
@@ -281,7 +285,7 @@
   <!-- ── toolbar ───────────────────────────────────────────────── -->
   <div class="toolbar">
     <button id="btn-pick" class="btn-primary">
-      <img class="icon" src="icons/eyedropper.svg" alt="" /> <span class="btn-label">取色</span>
+      <img class="icon" src="icons/eyedropper.svg" alt="" /> <span class="btn-label">屏幕取色</span>
     </button>
     <button id="btn-copy" class="btn-primary">
       <img class="icon" src="icons/copy.svg" alt="" /> <span class="btn-label">复制 OKLCH</span>
@@ -291,7 +295,7 @@
     </button>
   </div>
 
-  <div id="window-resize-handle" title="拖动调整窗口大小" aria-label="拖动调整窗口大小"></div>
+  <div id="window-resize-handle" title="拖动调整宽度" aria-label="拖动调整宽度"></div>
 
 </div><!-- /#app -->
 

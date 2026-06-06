@@ -35,7 +35,7 @@ def main():
         url=html_url,
         width=initial_size["width"],
         height=initial_size["height"],
-        min_size=(initial_size["min_width"], initial_size["min_height"]),
+        min_size=(285, 230),
         frameless=True,
         on_top=True,
         easy_drag=False,
