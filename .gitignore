@@ -6,3 +6,8 @@ __pycache__/
 .dbg/
 node_modules/
 .npm-cache/
+build/
+dist/
+.reasonix/
+oh-my-oklch.spec
+web/adaptive-test.html
