@@ -957,9 +957,8 @@
                 return;
             const delta = event.clientX - startX;
             let newW = Math.round(startW + delta);
-            newW = Math.max(285, Math.min(500, newW));
-            const mode = getLayoutMode();
-            void api("set_window_size", newW, LAYOUT_HEIGHTS[mode]);
+            newW = Math.max(200, Math.min(500, newW));
+            void api("set_window_size", newW, window.innerHeight);
         });
         window.addEventListener("pointerup", () => {
             if (dragging) {
@@ -1027,6 +1026,31 @@
             setTimeout(() => {
                 document.body.classList.add("app-ready");
             }, 60);
+        });
+    });
+    // Double-click swatch to toggle title bar
+    queryAll(".swatch-card").forEach((card) => {
+        card.addEventListener("dblclick", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            const titleBar = document.querySelector(".title-bar");
+            if (!titleBar)
+                return;
+            const wasCollapsed = titleBar.classList.contains("is-collapsed");
+            const titleH = wasCollapsed ? 24 : titleBar.getBoundingClientRect().height;
+            titleBar.classList.toggle("is-collapsed");
+            document.body.classList.toggle("title-hidden", !wasCollapsed);
+            const mode = getLayoutMode();
+            setTimeout(() => {
+                if (!wasCollapsed) {
+                    // Collapsing: shrink by title height
+                    void api("set_window_size", window.innerWidth, window.innerHeight - titleH);
+                }
+                else {
+                    // Expanding: restore to preset height
+                    void api("set_window_size", window.innerWidth, LAYOUT_HEIGHTS[mode]);
+                }
+            }, 150);
         });
     });
     window.addEventListener("resize", handleViewportResize);

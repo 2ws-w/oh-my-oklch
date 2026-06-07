@@ -121,6 +121,7 @@ body {
 #app {
   display: grid;
   height: 100%;
+  justify-content: center;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-areas:
@@ -129,7 +130,8 @@ body {
     "toolbar";
   padding: var(--app-padding);
   gap: var(--app-gap);
-  align-content: start;
+  /* align-content: start; */
+  border: 2px solid #e3e9c3;
 }
 
 #app::-webkit-scrollbar {
@@ -216,11 +218,38 @@ body.resizing-layout .panel-view.is-leaving {
   cursor: grabbing;
 }
 
+.title-bar.is-collapsed {
+  display: none;
+}
+
 .title-main {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+/* Narrow window: hide title text */
+@media (max-width: 265px) {
+  .title-bar h1 {
+    display: none;
+  }
+
+  .slider-full {
+    display: none;
+  }
+
+  .slider-short {
+    display: inline;
+  }
+
+  .toolbar .btn-label {
+    display: none;
+  }
+}
+
+.slider-short {
+  display: none;
 }
 
 .title-bar h1 {
@@ -230,7 +259,7 @@ body.resizing-layout .panel-view.is-leaving {
   color: var(--accent-title, var(--accent));
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  text-shadow: 0 1px 0 rgba(255,255,255,0.6);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
 }
 
 .window-actions {
@@ -248,6 +277,11 @@ body.resizing-layout .panel-view.is-leaving {
   background: transparent;
   color: var(--text-dim);
   transition: all 0.18s ease;
+  display: inline-flex;
+}
+
+.window-actions span.layout-num {
+  font-family: "fangsong" !important;
 }
 
 .window-actions button:hover {
@@ -533,6 +567,7 @@ body.pick-animating .current-preview {
   grid-area: panels;
   position: relative;
   min-width: 0;
+  width: 100%;
 }
 
 .panel-view {
@@ -798,7 +833,7 @@ body.pick-animating .slider-thumb {
   white-space: nowrap;
   transition: all 0.18s ease;
   box-shadow: 0 2px 8px rgba(78, 56, 98, 0.06),
-              0 0 0 1px rgba(119, 98, 137, 0.08);
+    0 0 0 1px rgba(119, 98, 137, 0.08);
   backdrop-filter: blur(14px);
   letter-spacing: 0.01em;
 }
@@ -813,13 +848,13 @@ body.pick-animating .slider-thumb {
   background: var(--surface-2);
   transform: translateY(-1px);
   box-shadow: 0 4px 14px rgba(78, 56, 98, 0.1),
-              0 0 0 1px rgba(119, 98, 137, 0.14);
+    0 0 0 1px rgba(119, 98, 137, 0.14);
 }
 
 .toolbar button:active {
   transform: translateY(0) scale(0.97);
   box-shadow: 0 1px 4px rgba(78, 56, 98, 0.04),
-              0 0 0 1px rgba(119, 98, 137, 0.06);
+    0 0 0 1px rgba(119, 98, 137, 0.06);
 }
 
 .toolbar .btn-primary {
@@ -827,19 +862,21 @@ body.pick-animating .slider-thumb {
   color: var(--accent-text, #fff) !important;
   opacity: 0.9;
   box-shadow: 0 2px 10px rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.28),
-              0 0 0 1px rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.15);
+    0 0 0 1px rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.15);
 }
 
 .toolbar .btn-primary:hover {
-  background: linear-gradient(135deg, var(--accent-2) 0%, var(--accent) 100%); filter: brightness(1.08);
+  background: linear-gradient(135deg, var(--accent-2) 0%, var(--accent) 100%);
+  filter: brightness(1.08);
   box-shadow: 0 4px 16px rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.36),
-              0 0 0 1px rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.25);
+    0 0 0 1px rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.25);
 }
 
 .toolbar .btn-primary:active {
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent) 100%); filter: brightness(0.88);
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent) 100%);
+  filter: brightness(0.88);
   box-shadow: 0 1px 6px rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.20),
-              0 0 0 1px rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.10);
+    0 0 0 1px rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.10);
 }
 
 .toolbar .btn-icon {
@@ -1171,7 +1208,7 @@ body.layout-low .panel-view[data-view="minimal"] .swatch-card .current-preview::
   line-height: 1;
   text-align: center;
   white-space: nowrap;
-  text-shadow: var(--overlay-shadow, 0 1px 0 rgba(255,255,255,0.45), 0 0 10px rgba(255,255,255,0.25));
+  text-shadow: var(--overlay-shadow, 0 1px 0 rgba(255, 255, 255, 0.45), 0 0 10px rgba(255, 255, 255, 0.25));
   pointer-events: none;
   transition:
     font-size 220ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -1535,5 +1572,6 @@ body.measuring-layout .panel-view::after {
 }
 
 .settings-btn-primary:hover {
-  background: linear-gradient(135deg, var(--accent-2) 0%, var(--accent) 100%); filter: brightness(1.08);
+  background: linear-gradient(135deg, var(--accent-2) 0%, var(--accent) 100%);
+  filter: brightness(1.08);
 }
