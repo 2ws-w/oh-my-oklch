@@ -222,6 +222,10 @@ body.resizing-layout .panel-view.is-leaving {
   display: none;
 }
 
+body.title-hidden #app {
+  gap: 0;
+}
+
 .title-main {
   display: inline-flex;
   align-items: center;
@@ -229,27 +233,48 @@ body.resizing-layout .panel-view.is-leaving {
   min-width: 0;
 }
 
+.slider-short { display: none; }
+.title-short { display: none; }
+
 /* Narrow window: hide title text */
-@media (max-width: 265px) {
-  .title-bar h1 {
-    display: none;
-  }
+body.narrow .title-full { display: none; }
+body.narrow .title-short { display: inline; }
+body.narrow .slider-title .slider-full { display: none; }
+body.narrow .slider-title .slider-short { display: inline; }
+body.narrow .toolbar .btn-label { display: none; }
 
-  .slider-full {
-    display: none;
-  }
-
-  .slider-short {
-    display: inline;
-  }
-
-  .toolbar .btn-label {
-    display: none;
-  }
+/* Narrow: hide swatch side info, show overlay on full-width preview */
+body.narrow.layout-mid .panel-view[data-view="bridge"] .swatch-card,
+body.narrow.layout-high .panel-view[data-view="regular"] .swatch-card {
+  flex-direction: column !important;
 }
-
-.slider-short {
-  display: none;
+body.narrow.layout-mid .panel-view[data-view="bridge"] .swatch-card .current-panel-main,
+body.narrow.layout-high .panel-view[data-view="regular"] .swatch-card .current-panel-main {
+  display: none !important;
+}
+body.narrow.layout-mid .panel-view[data-view="bridge"] .swatch-card .current-preview {
+  width: 100% !important; min-width: 100% !important;
+  height: 98px !important; min-height: 98px !important;
+  aspect-ratio: auto !important;
+  border-radius: 12px; position: relative;
+}
+body.narrow.layout-high .panel-view[data-view="regular"] .swatch-card .current-preview {
+  width: 100% !important; min-width: 100% !important;
+  height: 140px !important; min-height: 140px !important;
+  aspect-ratio: auto !important;
+  border-radius: 16px; position: relative;
+}
+body.narrow.layout-mid .panel-view[data-view="bridge"] .swatch-card .current-preview::after,
+body.narrow.layout-high .panel-view[data-view="regular"] .swatch-card .current-preview::after {
+  content: attr(data-oklch-overlay) !important;
+  position: absolute; inset: 0;
+  display: flex !important; align-items: center; justify-content: center;
+  padding: 4px 8px;
+  color: var(--overlay-color, rgba(32,27,39,0.9));
+  font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+  white-space: nowrap;
+  text-shadow: var(--overlay-shadow, 0 1px 0 rgba(255,255,255,0.45));
+  pointer-events: none;
 }
 
 .title-bar h1 {
@@ -339,6 +364,7 @@ body.resizing-layout .panel-view.is-leaving {
 .current-preview {
   width: 100%;
   height: var(--preview-height);
+  cursor: pointer;
   flex-shrink: 0;
   border-radius: 16px;
   border: 1px solid rgba(119, 98, 137, 0.22);
@@ -890,6 +916,28 @@ body.pick-animating .slider-thumb {
   height: 18px;
 }
 
+#window-drag-handle {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 8px;
+  border: none;
+  cursor: grab;
+  z-index: 9999;
+  background: transparent;
+  transition: background 0.18s ease;
+  display: none;
+}
+
+body.title-hidden #window-drag-handle {
+  display: block;
+}
+
+#window-drag-handle:hover {
+  background: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.18);
+}
+
 #window-resize-handle {
   position: fixed;
   right: 0;
@@ -964,7 +1012,7 @@ body.layout-high .swatch-oklch-value {
 }
 
 body.layout-high .slider-input {
-  width: 62px;
+  width: 52px;
 }
 
 /* 高档左右布局 */
@@ -1370,7 +1418,7 @@ body.measuring-layout .panel-view::after {
 
 .help-tooltip .compact-row .c-badge {
   font-weight: 700;
-  padding: 2px 6px;
+  /* padding: 2px 6px; */
   border-radius: 4px;
   font-size: 11px;
   flex-shrink: 0;

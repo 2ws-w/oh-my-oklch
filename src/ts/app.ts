@@ -12,9 +12,9 @@
   const VIEW_KEYS = ["minimal", "bridge", "regular"] as const;
   type ViewKey = (typeof VIEW_KEYS)[number];
   const LAYOUT_HEIGHTS: Record<LayoutMode, number> = {
-    "layout-high": 580,
+    "layout-high": 590,
     "layout-mid": 408,
-    "layout-low": 230,
+    "layout-low": 236,
   };
   const LAYOUT_VIEWS: Record<LayoutMode, ViewKey> = {
     "layout-high": "regular",
@@ -934,6 +934,7 @@
   }
 
   function handleViewportResize(): void {
+    document.body.classList.toggle("narrow", window.innerWidth <= 265);
     scheduleGradientRender();
     persistWindowSize();
   }
@@ -1221,7 +1222,10 @@
     });
   });
 
-  // Double-click swatch to toggle title bar
+  // Initial narrow check
+  document.body.classList.toggle("narrow", window.innerWidth <= 265);
+
+  // Double-click swatch to toggle title bar; drag window when title hidden
   queryAll<HTMLElement>(".swatch-card").forEach((card) => {
     card.addEventListener("dblclick", (event: MouseEvent) => {
       event.preventDefault();
@@ -1235,15 +1239,23 @@
       const mode = getLayoutMode();
       setTimeout(() => {
         if (!wasCollapsed) {
-          // Collapsing: shrink by title height
-          void api("set_window_size", window.innerWidth, window.innerHeight - titleH);
+          const extra = mode === "layout-low" ? 10 : 0;
+          void api("set_window_size", window.innerWidth, window.innerHeight - titleH - extra);
         } else {
-          // Expanding: restore to preset height
           void api("set_window_size", window.innerWidth, LAYOUT_HEIGHTS[mode]);
         }
       }, 150);
     });
+
   });
+
+  // Drag handle at top (visible when title hidden)
+  const dragHandle = document.getElementById("window-drag-handle");
+  if (dragHandle) {
+    dragHandle.addEventListener("mousedown", (event: MouseEvent) => {
+      if (event.button === 0) void api("start_window_drag");
+    });
+  }
 
   window.addEventListener("resize", handleViewportResize);
 
